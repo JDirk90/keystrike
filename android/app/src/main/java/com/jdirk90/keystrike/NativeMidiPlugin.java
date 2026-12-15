@@ -327,6 +327,13 @@ public class NativeMidiPlugin extends Plugin {
             }
         } catch (Exception ignored) {}
 
+        // Fast-path: if the Roland BLE MIDI piano is already paired in Android Settings,
+        // return it immediately without starting a BLE scan (avoids radio contention before connectGatt).
+        if (!found.isEmpty()) {
+            resolveFoundDevices(call, found);
+            return;
+        }
+
         ScanFilter filter = new ScanFilter.Builder()
             .setServiceUuid(new ParcelUuid(BLE_MIDI_SERVICE_UUID))
             .build();
@@ -591,14 +598,15 @@ public class NativeMidiPlugin extends Plugin {
             }
 
             bleMidiChar = ch;
+            addBleTrace("p=" + ch.getProperties() + ",d=" + ch.getDescriptors().size());
 
-            // BLE-MIDI 1.0 spec: issue an initial readCharacteristic() before enabling CCCD
-            // notifications so Roland negotiates encryption / opens the BLE-MIDI session cleanly.
-            boolean readStarted = gatt.readCharacteristic(ch);
-            if (!readStarted) {
-                // Fall straight through to CCCD enable if read isn't accepted
-                enableBleMidiNotifications(gatt, ch);
-            }
+            // Match kshoji/BLE-MIDI-for-Android: go straight to enabling CCCD notifications
+            // (skipping initial readCharacteristic, which returned GATT 133 -> timeout 147 on Roland).
+            mainHandler.postDelayed(() -> {
+                if (bleGatt == gatt && bleMidiChar != null && !bleUserDisconnected && !bleWaitingForBond) {
+                    enableBleMidiNotifications(gatt, ch);
+                }
+            }, 150);
         }
 
         // API 33+ (Android 13/14/15/16)
@@ -720,7 +728,7 @@ public class NativeMidiPlugin extends Plugin {
     private void enableBleMidiNotifications(BluetoothGatt gatt, BluetoothGattCharacteristic ch) {
         boolean localOk = gatt.setCharacteristicNotification(ch, true);
         if (!localOk) {
-            failPendingBleCall("[notify] setCharacteristicNotification returned false.");
+            failPendingBleCall("[notify] setCharacteristicNotification false [" + getBleTrace() + "]");
             return;
         }
         BluetoothGattDescriptor cccd = ch.getDescriptor(CCCD_UUID);
@@ -731,19 +739,29 @@ public class NativeMidiPlugin extends Plugin {
             resolvePendingBleCall();
             return;
         }
+        // Match AOSP BluetoothMidiDevice.java: temporarily set WRITE_TYPE_DEFAULT around
+        // writeDescriptor() so BLE-MIDI hardware acknowledges CCCD cleanly.
+        int originalWriteType = ch.getWriteType();
+        ch.setWriteType(BluetoothGattCharacteristic.WRITE_TYPE_DEFAULT);
+
         boolean started;
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             int code = gatt.writeDescriptor(cccd, BluetoothGattDescriptor.ENABLE_NOTIFICATION_VALUE);
+            addBleTrace("wCccd(" + code + ")");
             started = (code == BluetoothGatt.GATT_SUCCESS || code == 0);
         } else {
             @SuppressWarnings("deprecation")
             boolean setOk = cccd.setValue(BluetoothGattDescriptor.ENABLE_NOTIFICATION_VALUE);
             @SuppressWarnings("deprecation")
             boolean writeOk = setOk && gatt.writeDescriptor(cccd);
+            addBleTrace("wCccd(" + (writeOk ? 0 : -1) + ")");
             started = writeOk;
         }
+
+        ch.setWriteType(originalWriteType);
+
         if (!started) {
-            failPendingBleCall("[notify] writeDescriptor failed to start.");
+            failPendingBleCall("[notify] writeDescriptor failed [" + getBleTrace() + "]");
         }
     }
 

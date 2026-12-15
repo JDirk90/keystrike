@@ -603,8 +603,8 @@ export function App() {
       ) : (
         <header className="stage-hud">
           <div className="hud-left">
-            <button className="icon-btn" onClick={handleBackToLibrary} title="Setlist">
-              <ArrowLeft size={18} />
+            <button className="icon-btn hud-btn" onClick={handleBackToLibrary} title="Setlist">
+              <ArrowLeft size={22} />
             </button>
             <div className="hud-song-info">
               <strong>{mode === 'freeplay' ? 'FREE JAM' : activeSong?.title}</strong>
@@ -614,14 +614,14 @@ export function App() {
                     ? `${INSTRUMENTS[activeInstrument].icon} ${midiDevices[0].name}`
                     : `${INSTRUMENTS[activeInstrument].icon} ${INSTRUMENTS[activeInstrument].label} · Keys A–L`
                   : mode === 'listen'
-                    ? `${INSTRUMENTS[activeInstrument].icon} ${INSTRUMENTS[activeInstrument].label} · Listen · ${Math.round(tempo * 100)}%`
-                    : `${activeProfile?.avatar ?? ''} ${INSTRUMENTS[activeInstrument].icon} ${PLAY_DIFFICULTY_INFO[playDifficulty].short} · ${Math.round(tempo * 100)}%`}
+                    ? `${INSTRUMENTS[activeInstrument].icon} ${INSTRUMENTS[activeInstrument].label} · ${Math.round(tempo * 100)}%`
+                    : `${activeProfile?.avatar ?? ''} ${INSTRUMENTS[activeInstrument].icon} ${PLAY_DIFFICULTY_INFO[playDifficulty].label} · ${Math.round(tempo * 100)}%`}
               </span>
             </div>
           </div>
 
-          {mode !== 'freeplay' && mode !== 'listen' && (
-            <div className="hud-center">
+          <div className="hud-center">
+            {mode !== 'freeplay' && mode !== 'listen' ? (
               <div className="score-cluster">
                 <div className="score-box">
                   <span className="score-label">SCORE</span>
@@ -630,7 +630,7 @@ export function App() {
                 <div className={`combo-box ${stats.combo >= 10 ? 'hot' : ''}`}>
                   <span className="score-label">COMBO</span>
                   <strong>
-                    {stats.combo >= 10 && <Flame size={14} />}
+                    {stats.combo >= 10 && <Flame size={15} />}
                     {stats.combo}
                     {stats.multiplier > 1 && <em className="mult-tag">{stats.multiplier}x</em>}
                   </strong>
@@ -640,13 +640,17 @@ export function App() {
                   <strong>{stats.accuracy}%</strong>
                 </div>
               </div>
-            </div>
-          )}
+            ) : mode === 'listen' ? (
+              <div className="hud-mode-badge">
+                <span>🎧 LISTEN · {PLAY_DIFFICULTY_INFO[playDifficulty].label}</span>
+              </div>
+            ) : null}
+          </div>
 
           <div className="hud-right">
             {mode !== 'freeplay' && (
               <>
-                <div className="segmented-control hand-ctrl">
+                <div className="segmented-control hand-ctrl hud-hand-ctrl">
                   <button
                     className={handMode === 'left' ? 'active left' : ''}
                     onClick={() => setHandMode('left')}
@@ -668,17 +672,17 @@ export function App() {
                 </div>
 
                 <button
-                  className="icon-btn primary"
+                  className="icon-btn hud-btn primary"
                   onClick={() => {
                     audioSynth.unlock();
                     setIsPlaying((p) => !p);
                   }}
                 >
-                  {isPlaying ? <Pause size={17} /> : <Play size={17} fill="currentColor" />}
+                  {isPlaying ? <Pause size={22} /> : <Play size={22} fill="currentColor" />}
                 </button>
 
                 <button
-                  className="icon-btn"
+                  className="icon-btn hud-btn"
                   onClick={() => {
                     setCompletionModal(null);
                     setWasAssisted(false);
@@ -689,25 +693,25 @@ export function App() {
                   }}
                   title="Restart"
                 >
-                  <RotateCcw size={17} />
+                  <RotateCcw size={22} />
                 </button>
 
                 <button
-                  className={`icon-btn ${showPracticePanel ? 'active' : ''}`}
+                  className={`icon-btn hud-btn ${showPracticePanel ? 'active' : ''}`}
                   onClick={() => setShowPracticePanel((v) => !v)}
                   title="Practice Controls"
                 >
-                  <SlidersHorizontal size={17} />
+                  <SlidersHorizontal size={22} />
                 </button>
               </>
             )}
 
             <button
-              className={`icon-btn ${isHardwareConnected ? 'midi-ok' : ''}`}
+              className={`icon-btn hud-btn ${isHardwareConnected ? 'midi-ok' : ''}`}
               onClick={() => setShowMidiModal(true)}
               title="MIDI"
             >
-              <Piano size={17} />
+              <Piano size={22} />
             </button>
           </div>
         </header>
