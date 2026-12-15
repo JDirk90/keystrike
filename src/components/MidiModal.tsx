@@ -1,10 +1,8 @@
 import React, { useEffect, useState } from 'react';
 import { Bluetooth, CheckCircle2, Piano, Usb, X, AlertCircle } from 'lucide-react';
-import type { AppSettings, InstrumentId, MidiDeviceSummary } from '../types';
+import type { AppSettings, MidiDeviceSummary } from '../types';
 import { midiInput } from '../engine/midiInput';
 import type { NativeBleMidiCandidate } from '../engine/nativeMidi';
-import { audioSynth } from '../engine/audioSynth';
-import { INSTRUMENTS } from '../engine/instruments';
 
 interface MidiModalProps {
   devices: MidiDeviceSummary[];
@@ -63,7 +61,7 @@ export const MidiModal: React.FC<MidiModalProps> = ({
       if (scan.devices.length === 0) {
         setStatusMsg({
           ok: false,
-          text: 'No Bluetooth MIDI pianos found. Make sure your Roland is turned on and nearby.',
+          text: 'No Bluetooth MIDI pianos found. Make sure your piano is turned on and nearby.',
         });
         setBusy(null);
         return;
@@ -75,7 +73,7 @@ export const MidiModal: React.FC<MidiModalProps> = ({
       setNativeCandidates(scan.devices);
       setStatusMsg({
         ok: true,
-        text: `Found ${scan.devices.length} Bluetooth MIDI devices — tap your Roland below:`,
+        text: `Found ${scan.devices.length} Bluetooth MIDI devices — tap your piano below:`,
       });
       setBusy(null);
       return;
@@ -98,28 +96,8 @@ export const MidiModal: React.FC<MidiModalProps> = ({
   const bleDevice = devices.find((d) => d.transport === 'bluetooth');
   const rolandCh = settings.rolandMidiChannel ?? 4;
   const bleLatencyMs = settings.bleLatencyMs ?? 20;
-
-  const handleTestTone = async (id: InstrumentId) => {
-    const def = INSTRUMENTS[id];
-    audioSynth.unlock();
-    audioSynth.setVoice(id);
-    const res = await midiInput.sendInstrumentChange(id, rolandCh, true);
-    if (res.sent) {
-      setStatusMsg({
-        ok: true,
-        text: `Sent ${def.label} to piano (Ch ${rolandCh}) — press a key to check!`,
-      });
-    } else {
-      // Preview via built-in synth if no hardware piano is connected
-      audioSynth.noteOn(60, 0.72, 'player', 0.45);
-      audioSynth.noteOn(64, 0.72, 'player', 0.45);
-      audioSynth.noteOn(67, 0.72, 'player', 0.45);
-      setStatusMsg({
-        ok: true,
-        text: `Previewed ${def.label} (connect Roland to test hardware tone switching).`,
-      });
-    }
-  };
+  const usbLatencyMs = settings.usbLatencyMs ?? 0;
+  const usbConnected = devices.some((d) => d.transport === 'usb');
 
   return (
     <div className="modal-backdrop" onClick={onClose}>
@@ -129,7 +107,7 @@ export const MidiModal: React.FC<MidiModalProps> = ({
             <Piano size={20} />
             <h2>MIDI Setup</h2>
             <span style={{ fontSize: 11, opacity: 0.55, marginLeft: 4 }}>
-              {isNative ? 'Android APK v18' : 'v18'}
+              {isNative ? 'Android APK v19' : 'v19'}
             </span>
           </div>
           <button className="icon-btn" onClick={onClose} aria-label="Close">
@@ -240,8 +218,8 @@ export const MidiModal: React.FC<MidiModalProps> = ({
           <div className="toggle-list">
             <label className="toggle-row">
               <div>
-                <div className="toggle-title">Tablet Synth</div>
-                <div className="toggle-sub">Off = use Roland speakers</div>
+                <div className="toggle-title">Tablet Plays My Notes</div>
+                <div className="toggle-sub">For keyboards with no speakers of their own</div>
               </div>
               <input
                 type="checkbox"
@@ -250,61 +228,55 @@ export const MidiModal: React.FC<MidiModalProps> = ({
               />
             </label>
 
-            <label className="toggle-row">
-              <div>
-                <div className="toggle-title">Piano Speakers (Listen &amp; Backing)</div>
-                <div className="toggle-sub">
-                  {isNative
-                    ? 'Plays demo & backing out of Roland speakers'
-                    : 'Plays demo & backing out of Roland over USB'}
+            {/* Hit timing offsets: one per connection type, shown while that connection is active */}
+            {usbConnected && (
+              <div className="toggle-row" style={{ flexDirection: 'column', alignItems: 'stretch', gap: 6 }}>
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                  <div>
+                    <div className="toggle-title">USB Hit Offset</div>
+                    <div className="toggle-sub">Usually 0. Raise it if hits feel late.</div>
+                  </div>
+                  <strong style={{ fontSize: 13 }}>{usbLatencyMs} ms</strong>
                 </div>
+                <input
+                  type="range"
+                  min={0}
+                  max={80}
+                  step={5}
+                  value={usbLatencyMs}
+                  onChange={(e) => onUpdateSettings({ usbLatencyMs: parseInt(e.target.value, 10) })}
+                />
               </div>
-              <input
-                type="checkbox"
-                checked={settings.playBackingOnPiano !== false}
-                onChange={(e) => onUpdateSettings({ playBackingOnPiano: e.target.checked })}
-              />
-            </label>
-
-            <label className="toggle-row">
-              <div>
-                <div className="toggle-title">Auto-Switch Roland Tone</div>
-                <div className="toggle-sub">Sends song instrument to piano on start</div>
-              </div>
-              <input
-                type="checkbox"
-                checked={settings.autoSwitchRolandTone !== false}
-                onChange={(e) => onUpdateSettings({ autoSwitchRolandTone: e.target.checked })}
-              />
-            </label>
-
-            <div className="toggle-row" style={{ flexDirection: 'column', alignItems: 'stretch', gap: 6 }}>
-              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                <div>
-                  <div className="toggle-title">Bluetooth Hit Offset</div>
-                  <div className="toggle-sub">Compensates wireless lag (USB stays 0 ms)</div>
+            )}
+            {bleDevice && (
+              <div className="toggle-row" style={{ flexDirection: 'column', alignItems: 'stretch', gap: 6 }}>
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                  <div>
+                    <div className="toggle-title">Bluetooth Hit Offset</div>
+                    <div className="toggle-sub">Makes up for wireless delay</div>
+                  </div>
+                  <strong style={{ fontSize: 13 }}>{bleLatencyMs} ms</strong>
                 </div>
-                <strong style={{ fontSize: 13 }}>{bleLatencyMs} ms</strong>
+                <input
+                  type="range"
+                  min={0}
+                  max={80}
+                  step={5}
+                  value={bleLatencyMs}
+                  onChange={(e) => onUpdateSettings({ bleLatencyMs: parseInt(e.target.value, 10) })}
+                />
               </div>
-              <input
-                type="range"
-                min={0}
-                max={80}
-                step={5}
-                value={bleLatencyMs}
-                onChange={(e) => onUpdateSettings({ bleLatencyMs: parseInt(e.target.value, 10) })}
-              />
-            </div>
+            )}
           </div>
 
           <div className="roland-tone-test">
             <div className="roland-test-head">
-              <span>Test Roland Tone</span>
+              <span>Piano Channel</span>
               <div className="segmented-control">
                 <button
                   className={rolandCh === 4 ? 'active' : ''}
                   onClick={() => onUpdateSettings({ rolandMidiChannel: 4 })}
-                  title="Roland FP-30X / NUVOLA-GX live keyboard channel"
+                  title="Channel 4: the keyboard channel on some digital pianos"
                 >
                   Ch 4
                 </button>
@@ -316,26 +288,6 @@ export const MidiModal: React.FC<MidiModalProps> = ({
                   Ch 1
                 </button>
               </div>
-            </div>
-            <div className="test-tone-chips">
-              {(
-                [
-                  'piano',
-                  'epiano',
-                  'organ',
-                  'harpsichord',
-                  'strings',
-                  'choir',
-                  'scat',
-                  'dog',
-                ] as InstrumentId[]
-              ).map(
-                (id) => (
-                  <button key={id} className="tone-test-btn" onClick={() => handleTestTone(id)}>
-                    {INSTRUMENTS[id].icon} {INSTRUMENTS[id].label.split(' ')[0]}
-                  </button>
-                )
-              )}
             </div>
           </div>
         </div>

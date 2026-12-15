@@ -3,6 +3,72 @@
   "intro": "What changed in each version, and why. Newest first. The Word copy is rebuilt from docs/change-log.json with: npm run docs",
   "entries": [
     {
+      "version": "v19",
+      "date": "2026-12-15",
+      "status": "Built and checked on the PC (screens checked in a hidden browser; hand zones measured on the library). Not yet tried on the tablet or the piano.",
+      "sections": [
+        {
+          "heading": "Song screen: the note count follows level, section and Little Hands",
+          "what": [
+            "The \"N notes\" on the song banner now counts the notes you will actually play: the chosen difficulty's chart, inside the chosen practice section if one is picked, and allowing for ✋ Little Hands (which trims some wide chords)."
+          ],
+          "why": [
+            "Jaden expected the count to change with the difficulty and section; before, it always showed the whole song's raw total, whatever was picked."
+          ],
+          "notes": [
+            "Checked on Silent Night: whole song Easy 31, Medium 64, Hard 87, Expert 87; section 1 is 15 / 31 / 45 / 45, and section 2 on Expert is 42 (45 + 42 = 87)."
+          ]
+        },
+        {
+          "heading": "Song screen: track settings by the pack name; Sound card removed",
+          "what": [
+            "The track settings gear (profile 1 only) moved from the Top Scores heading to the song banner, right after the pack name. Its panel (Song Sound, and for imported songs Pack and Remove Track) opens just below the banner.",
+            "The Sound card next to Your Best is gone; the scoreboard area is now Top Scores and Your Best."
+          ],
+          "why": [
+            "Jaden: the gear looked random next to the scores; its settings are about the track itself, so it belongs with the song's identity.",
+            "The Sound card did the same job as the 🎵 Sound menu in the top bar."
+          ],
+          "notes": [
+            "Checked in a hidden browser: the gear opens the panel under the banner; no Sound card; no errors."
+          ]
+        },
+        {
+          "heading": "Hand zones show where the hand is, not everywhere it goes",
+          "what": [
+            "Each hand's glow now covers its next note or chord (or one it is still holding), plus the notes after it that stay within one hand's reach: an octave, or a 5th for ✋ Little Hands players. The first note out of reach is a jump: it is left out, and the glow slides there when the jump comes."
+          ],
+          "why": [
+            "Jaden saw glows stretching 2+ octaves. The old glow added up every key a hand played in the next 1.2 seconds, so a hand travelling (a left hand jumping between bass and chords, a fast run) was drawn as one huge stretch. Hands mostly sit within about an octave and cover more ground by jumping; the glow should show position and warn about jumps, not suggest an impossible stretch."
+          ],
+          "notes": [
+            "Measured over the whole library every quarter-second of play: on Expert the glow was typically 12 keys and up to 68 keys wide, over 2 octaves 6.5% of the time; now typically 9 keys and never more than 13 (an octave). On Medium: up to 58 keys before, 13 now."
+          ]
+        },
+        {
+          "heading": "MIDI screen: simpler, and no brand names",
+          "what": [
+            "The Test Roland Tone buttons are gone; the Ch 4 / Ch 1 switch stays, now headed \"Piano Channel\".",
+            "The Auto-Switch Roland Tone switch is gone: the game always sets the piano's sound when a song starts (the 🎵 Sound menu decides which).",
+            "The \"Piano Speakers (Listen & Backing)\" switch is gone: notes the game plays itself (Listen, Fill In Extra Notes) always go to the piano when it is connected and can receive them, otherwise to the tablet.",
+            "\"Tablet Synth\" is now \"Tablet Plays My Notes — For keyboards with no speakers of their own\".",
+            "Nothing on screen names Roland any more (connection messages, the default Bluetooth device name \"Bluetooth piano\", the channel tooltip, and the Android app's Bluetooth messages).",
+            "New USB Hit Offset (default 0 ms), alongside the Bluetooth Hit Offset (default 20 ms). Each slider only shows while that kind of connection is active."
+          ],
+          "why": [
+            "Both duplicated the 🎵 Sound menu, which switches the Roland and previews any of the 23 sounds (Jaden). The MIDI screen is now about connecting and setting up the piano.",
+            "Jaden: you would never want the tablet to play when the piano could. The switch existed for technical reasons (the old Bluetooth path couldn't send notes reliably), and the game already falls back to the tablet whenever it can't reach the piano.",
+            "\"Tablet Synth\" didn't say what it does; it is for MIDI keyboards without speakers.",
+            "Jaden: the game may be used with other pianos, so the software shouldn't say Roland.",
+            "Jaden asked whether USB is ever delayed. USB MIDI itself is quick (a few ms), but the tablet adds small delays of its own (Android's USB MIDI handling, the gap between the game clock and the screen), usually under 10–15 ms and different per tablet. So an offset is worth having, defaulting to 0."
+          ],
+          "notes": [
+            "Other brands: the numbers used to switch sounds follow Roland's chart. The standard (GM2) sounds should work on many digital pianos; Roland's own piano tones (Grand Piano, Electric Piano, Harpsichord, Pipe Organ, Jazz Scat) may switch to a different sound on other brands. Code comments still mention Roland where they explain where numbers came from."
+          ]
+        }
+      ]
+    },
+    {
       "version": "v18",
       "date": "2026-12-15",
       "status": "Written on the PC. The Android part could not be compiled here (no Android tools); it needs an APK build on the laptop and a test on the Roland (Friday).",

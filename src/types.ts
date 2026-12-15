@@ -150,16 +150,15 @@ export interface GameStats {
 
 export interface AppSettings {
   theme: ThemeMode;
-  synthForPlayer: boolean; // false = let Roland piano speakers play your notes
+  synthForPlayer: boolean; // "Tablet Plays My Notes": true only for keyboards without speakers
   backingHandAudio: boolean; // play muted hand / demo notes via Web Audio or USB MIDI
-  playBackingOnPiano?: boolean; // true = send Listen & Backing notes to connected USB piano speakers
   metronome: boolean;
   showNoteLabels: boolean;
   keyboardRange: KeyboardRangeMode;
   noteColorMode?: NoteColorMode;
-  autoSwitchRolandTone?: boolean;
   rolandMidiChannel?: number; // 4 = Roland FP-30X/NUVOLA-GX live part, 1 = standard GM
-  bleLatencyMs?: number; // 0..80 ms compensation applied to Bluetooth MIDI hits
+  bleLatencyMs?: number; // 0..80 ms compensation applied to Bluetooth MIDI hits (default 20)
+  usbLatencyMs?: number; // 0..80 ms compensation applied to USB MIDI hits (default 0)
   lookaheadSeconds: number; // seconds of music shown above the keyboard (design value, not player-set)
   countIn?: boolean; // clicks on the 3-2-1 before the song (and before each practice-section pass)
   tabletVolume?: number; // 0..1 loudness of sounds made by the tablet/PC (Roland keeps its own knob)

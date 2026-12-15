@@ -18,7 +18,7 @@ import {
   type KeyRect,
 } from '../engine/musicUtils';
 import { buildDifficultyNotes, PLAY_DIFFICULTY_INFO } from '../engine/difficultyEngine';
-import { applyHandReach } from '../engine/handReach';
+import { applyHandReach, REACH_LIMITS } from '../engine/handReach';
 import {
   PEDAL_SETTINGS,
   QUICK_CHANGE_SEC,
@@ -299,6 +299,7 @@ export const PianoHighway: React.FC<PianoHighwayProps> = React.memo(({
     tempo,
     isPlaying,
     practiceRange,
+    littleHands,
     levelPedal,
     fullPedal,
     autoPedalSpans,
@@ -319,6 +320,7 @@ export const PianoHighway: React.FC<PianoHighwayProps> = React.memo(({
     tempo,
     isPlaying,
     practiceRange,
+    littleHands,
     levelPedal,
     fullPedal,
     autoPedalSpans,
@@ -766,11 +768,15 @@ export const PianoHighway: React.FC<PianoHighwayProps> = React.memo(({
           return;
         }
 
-        // ARCADE MODE hit check: difficulty-scaled timing windows (+ Bluetooth latency offset)
-        const bleOffsetSec =
+        // ARCADE MODE hit check: difficulty-scaled timing windows (+ connection latency offset:
+        // Bluetooth default 20 ms, USB default 0 ms; both adjustable on the MIDI screen)
+        const offsetMs =
           ev.source === 'bluetooth'
-            ? ((curSettings.bleLatencyMs ?? 20) / 1000) * curTempo
-            : 0;
+            ? curSettings.bleLatencyMs ?? 20
+            : ev.source === 'usb'
+              ? curSettings.usbLatencyMs ?? 0
+              : 0;
+        const bleOffsetSec = (offsetMs / 1000) * curTempo;
         const judgedSongTime = nowSongTime - bleOffsetSec;
         const diffInfo = PLAY_DIFFICULTY_INFO[propsRef.current.playDifficulty];
         const win = diffInfo.windows;
@@ -1050,7 +1056,7 @@ export const PianoHighway: React.FC<PianoHighwayProps> = React.memo(({
 
           // LISTEN / DEMO MODE: auto-play every note in the song (through Roland speakers via USB if connected, else tablet synth)
           const usePianoSpeakers =
-            curSettings.playBackingOnPiano !== false && midiInput.hasUsbMidiOutput();
+            midiInput.hasUsbMidiOutput(); // game notes always go to the piano when it can receive them
           const rolandCh = curSettings.rolandMidiChannel ?? 4;
 
           if (curMode === 'listen') {
@@ -1593,22 +1599,42 @@ export const PianoHighway: React.FC<PianoHighwayProps> = React.memo(({
         ctx.stroke();
       }
 
-      // ---- HAND ZONES: a faint tint + thin top bar in each hand's colour over the keys it plays in
-      // the next ~1.2 s. It slides to a new spot before the hand has to move. Colour only, no text.
+      // ---- HAND ZONES: a tint + top bar in each hand's colour over WHERE THE HAND IS: its next note
+      // or chord (or one it is still holding), plus the notes after it that stay within one hand's
+      // reach (an octave; a 5th for Little Hands, as in handReach.ts). The first note out of reach is
+      // a jump: it's left out, and the zone slides there when the jump comes. So the zone is never
+      // wider than a hand. (v17 summed every key over the next 1.2 s, which drew a hand travelling
+      // across 2+ octaves as one huge stretch.) Colour only, no text.
       if (curSong && curMode !== 'freeplay') {
         const tNow = currentTimeRef.current;
         const horizon = tNow + HAND_ZONE_LOOKAHEAD;
         const range = propsRef.current.practiceRange;
-        const want: Record<'left' | 'right', [number, number] | null> = { left: null, right: null };
+        const reach =
+          (propsRef.current.littleHands ? REACH_LIMITS.littleHands : REACH_LIMITS.everyone) ?? 12;
+        const span: Record<'left' | 'right', [number, number] | null> = { left: null, right: null };
+        const done: Record<'left' | 'right', boolean> = { left: false, right: false };
         for (let i = scanIdxRef.current; i < notes.length; i++) {
           const n = notes[i];
-          if (n.time > horizon) break;
+          if (n.time > horizon || (done.left && done.right)) break;
+          if (done[n.hand]) continue;
           if (n.time + n.duration < tNow) continue;
           if (n.backingOnly || !isTargetNote(n, hm) || !inPracticeRange(n, range)) continue;
-          const k = keyMap.get(n.midi);
-          if (!k) continue;
-          const z = want[n.hand];
-          want[n.hand] = z ? [Math.min(z[0], k.x), Math.max(z[1], k.x + k.width)] : [k.x, k.x + k.width];
+          const cur = span[n.hand];
+          if (!cur) {
+            span[n.hand] = [n.midi, n.midi];
+          } else if (Math.max(cur[1], n.midi) - Math.min(cur[0], n.midi) <= reach) {
+            span[n.hand] = [Math.min(cur[0], n.midi), Math.max(cur[1], n.midi)];
+          } else {
+            done[n.hand] = true; // out of reach: that's a jump, shown when it comes
+          }
+        }
+        const want: Record<'left' | 'right', [number, number] | null> = { left: null, right: null };
+        for (const hand of ['left', 'right'] as const) {
+          const sp = span[hand];
+          if (!sp) continue;
+          const lo = keyMap.get(sp[0]);
+          const hi = keyMap.get(sp[1]);
+          if (lo && hi) want[hand] = [lo.x, hi.x + hi.width];
         }
         const ease = Math.min(1, dt * 6);
         for (const hand of ['left', 'right'] as const) {

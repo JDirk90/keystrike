@@ -214,7 +214,7 @@ export class MidiInputManager {
           ? { ok: true, message: `Connected to ${usbCount} USB MIDI device${usbCount > 1 ? 's' : ''}.` }
           : {
               ok: true,
-              message: 'USB MIDI ready — plug your Roland into the USB Computer port and press a key.',
+              message: 'USB MIDI ready — plug your piano into its USB port and press a key.',
             };
       } catch (err) {
         return {
@@ -245,7 +245,7 @@ export class MidiInputManager {
         message:
           count > 0
             ? `Connected ${count} USB MIDI device${count > 1 ? 's' : ''}.`
-            : 'USB MIDI ready — plug in your Roland NUVOLA-GX and it will connect automatically.',
+            : 'USB MIDI ready — plug in your piano and it will connect automatically.',
       };
     } catch (err) {
       return {
@@ -445,7 +445,7 @@ export class MidiInputManager {
     this.bleCharacteristic = characteristic;
     this.bleSummary = {
       id: device.id,
-      name: device.name || 'Roland Bluetooth MIDI',
+      name: device.name || 'Bluetooth piano',
       transport: 'bluetooth',
       connected: true,
     };
@@ -520,7 +520,7 @@ export class MidiInputManager {
           this.bleCharacteristic = res.ch;
           this.bleSummary = {
             id: device.id,
-            name: device.name || 'Roland Bluetooth MIDI',
+            name: device.name || 'Bluetooth piano',
             transport: 'bluetooth',
             connected: true,
           };
@@ -571,7 +571,7 @@ export class MidiInputManager {
       this.notifyDevices();
       return {
         ok: true,
-        message: `Connected wirelessly to ${res.name || name || 'Roland Bluetooth MIDI'}!`,
+        message: `Connected wirelessly to ${res.name || name || 'your Bluetooth piano'}!`,
       };
     } catch (err) {
       return {

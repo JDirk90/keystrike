@@ -24,16 +24,15 @@ const INSTRUMENT_OVERRIDES_KEY = 'keystrike-song-instruments-v1';
 
 export const DEFAULT_SETTINGS: AppSettings = {
   theme: 'neon',
-  synthForPlayer: false, // Default OFF so Roland NUVOLA-GX hardware speakers play with 0ms latency
+  synthForPlayer: false, // "Tablet Plays My Notes": off, so the piano's own speakers play your notes
   backingHandAudio: true,
-  playBackingOnPiano: true, // Send Listen / Backing notes straight to Roland's speakers when plugged in via USB
   metronome: false,
   showNoteLabels: true,
   keyboardRange: 'auto',
   noteColorMode: 'auto',
-  autoSwitchRolandTone: true,
   rolandMidiChannel: 4,
   bleLatencyMs: 20,
+  usbLatencyMs: 0,
   lookaheadSeconds: 2.5, // seconds of music on screen; was 3.0 before v16 (see change log)
   tabletVolume: 1,
   countIn: true,

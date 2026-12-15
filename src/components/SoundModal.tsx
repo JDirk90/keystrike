@@ -49,7 +49,7 @@ export const SoundModal: React.FC<SoundModalProps> = ({
     audioSynth.setVoice(id);
 
     let onPiano = false;
-    if (pianoConnected && settings.autoSwitchRolandTone !== false) {
+    if (pianoConnected) {
       const res = await midiInput.sendInstrumentChange(id, rolandCh, true);
       onPiano = res.sent;
     }

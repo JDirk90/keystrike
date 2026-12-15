@@ -301,7 +301,7 @@ public class NativeMidiPlugin extends Plugin {
     @PermissionCallback
     private void scanBluetoothPermissionsCallback(PluginCall call) {
         if (!hasBlePermissions()) {
-            call.reject("Bluetooth permission is required to find your Roland piano.");
+            call.reject("Bluetooth permission is required to find your piano.");
             return;
         }
         performBleScan(call);
@@ -452,7 +452,7 @@ public class NativeMidiPlugin extends Plugin {
     @PermissionCallback
     private void connectBluetoothPermissionsCallback(PluginCall call) {
         if (!hasBlePermissions()) {
-            call.reject("Bluetooth permission is required to connect to your Roland piano.");
+            call.reject("Bluetooth permission is required to connect to your piano.");
             return;
         }
         performConnectBluetooth(call);
@@ -491,7 +491,7 @@ public class NativeMidiPlugin extends Plugin {
         bleName =
             (requestedName != null && !requestedName.isEmpty())
                 ? requestedName
-                : (dev.getName() != null ? dev.getName() : "Roland Bluetooth MIDI");
+                : (dev.getName() != null ? dev.getName() : "Bluetooth piano");
         bleConnectAttempt = 1;
         bleRunningStatus = 0;
         synchronized (bleTrace) { bleTrace.setLength(0); }
@@ -1183,7 +1183,7 @@ public class NativeMidiPlugin extends Plugin {
         if ((bleLive || bleStdLive) && bleHandleId != null) {
             JSObject obj = new JSObject();
             obj.put("id", bleHandleId);
-            obj.put("name", bleName != null ? bleName : "Roland Bluetooth MIDI");
+            obj.put("name", bleName != null ? bleName : "Bluetooth piano");
             obj.put("transport", "bluetooth");
             obj.put("connected", true);
             obj.put("hasOutput", bleMidiChar != null || bleStdInput != null);

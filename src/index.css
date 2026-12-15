@@ -2262,12 +2262,6 @@ body,
   color: var(--muted);
 }
 
-.test-tone-chips {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 6px;
-}
-
 .tone-test-btn {
   height: 32px;
   padding: 0 10px;
@@ -2436,18 +2430,6 @@ body,
   accent-color: var(--crimson);
 }
 
-/* Song screen: the Sound card opens the Sound menu */
-.sound-card {
-  width: 100%;
-  color: var(--ink);
-  font-family: var(--font-body);
-  text-align: left;
-  cursor: pointer;
-}
-
-.sound-card:hover {
-  border-color: var(--ink);
-}
 
 /* SONG LIST: folding sections */
 .tier-ribbon.foldable {
@@ -2735,4 +2717,16 @@ body,
   font-size: 0.8rem;
   font-weight: 700;
   color: var(--muted);
+}
+
+/* Song banner: track settings gear right after the pack name (profile 1) */
+.spotlight-hero-pack {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.hero-settings-btn {
+  background: color-mix(in srgb, var(--panel) 70%, transparent);
 }

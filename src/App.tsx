@@ -469,13 +469,12 @@ export function App() {
     (instrumentId: InstrumentId) => {
       setActiveInstrument(instrumentId);
       audioSynth.setVoice(instrumentId);
-      if (settings.autoSwitchRolandTone !== false) {
-        midiInput
-          .sendInstrumentChange(instrumentId, settings.rolandMidiChannel ?? 4)
-          .catch(() => undefined);
-      }
+      // The game always sets the piano's sound (the Sound menu decides which)
+      midiInput
+        .sendInstrumentChange(instrumentId, settings.rolandMidiChannel ?? 4)
+        .catch(() => undefined);
     },
-    [settings.autoSwitchRolandTone, settings.rolandMidiChannel]
+    [settings.rolandMidiChannel]
   );
 
   const handlePlaySong = (
@@ -966,8 +965,6 @@ export function App() {
             playDifficulty={playDifficulty}
             instrumentOverrides={instrumentOverrides}
             onChangeSongInstrument={handleChangeSongInstrument}
-            playerSound={activeProfile?.soundChoice}
-            onOpenSoundMenu={() => setShowSoundModal(true)}
             toast={toast}
             onDismissToast={() => setToast(null)}
             onChangePlayDifficulty={handleChangePlayDifficulty}

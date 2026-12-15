@@ -26,8 +26,10 @@ import type {
 import { formatDuration } from '../engine/musicUtils';
 import { loadFoldedSections, saveFoldedSections } from '../storage/db';
 import { getSongSections, type PracticeSection } from '../engine/sections';
+import { applyHandReach } from '../engine/handReach';
 import {
   analyzeSongIntensity,
+  buildDifficultyNotes,
   PLAY_DIFFICULTY_INFO,
   TIER_NAMES,
 } from '../engine/difficultyEngine';
@@ -35,7 +37,6 @@ import {
   INSTRUMENT_GROUPS,
   INSTRUMENT_LIST,
   INSTRUMENTS,
-  resolvePlayerInstrument,
   suggestAutoInstrument,
 } from '../engine/instruments';
 import { ALL_PACK_NAMES, displayArtist, getPackMeta } from '../engine/wishlistPacks';
@@ -52,9 +53,6 @@ interface LibraryViewProps {
   playDifficulty: PlayDifficulty;
   instrumentOverrides: Record<string, InstrumentId>;
   onChangeSongInstrument: (songId: string, instrument: InstrumentId | 'auto') => void;
-  /** Current player's Sound-menu pick (undefined = each song's own sound) */
-  playerSound?: InstrumentId;
-  onOpenSoundMenu: () => void;
   toast: { ok: boolean; text: string } | null;
   onDismissToast: () => void;
   onChangePlayDifficulty: (diff: PlayDifficulty) => void;
@@ -99,8 +97,6 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
   playDifficulty,
   instrumentOverrides,
   onChangeSongInstrument,
-  playerSound,
-  onOpenSoundMenu,
   toast,
   onDismissToast,
   onChangePlayDifficulty,
@@ -323,6 +319,22 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
     sectionIdx !== null && selectedSections[sectionIdx]
       ? { ...selectedSections[sectionIdx], index: sectionIdx }
       : null;
+
+  // "N notes": the notes this player will actually play: the chosen difficulty's chart, with the
+  // hand reach rules (✋ Little Hands trims some wide chords), inside the chosen section if any
+  const sectionStart = chosenSection?.start;
+  const sectionEnd = chosenSection?.end;
+  const playableNoteCount = useMemo(() => {
+    if (!selectedSong) return 0;
+    const littleHands = Boolean(profileMap.get(activeProfileId)?.littleHands);
+    const chart = applyHandReach(buildDifficultyNotes(selectedSong.notes, playDifficulty), littleHands);
+    return chart.filter(
+      (n) =>
+        !n.backingOnly &&
+        (sectionStart === undefined ||
+          (n.time >= sectionStart - 0.01 && n.time < (sectionEnd ?? Infinity) - 0.001))
+    ).length;
+  }, [selectedSong, playDifficulty, profileMap, activeProfileId, sectionStart, sectionEnd]);
   const selectedScores = useMemo(
     () => (selectedSong ? scores.filter((sc) => sc.songId === selectedSong.id).slice(0, 4) : []),
     [scores, selectedSong]
@@ -518,10 +530,23 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
               <div className="spotlight-watermark">{selectedPackMeta.icon}</div>
 
               <div className="spotlight-hero-top">
-                <div className="spotlight-pack-tag">
-                  <span>
-                    {selectedPackMeta.icon} {selectedPackMeta.name}
-                  </span>
+                <div className="spotlight-hero-pack">
+                  <div className="spotlight-pack-tag">
+                    <span>
+                      {selectedPackMeta.icon} {selectedPackMeta.name}
+                    </span>
+                  </div>
+                  {isAdmin && (
+                    <button
+                      className={`icon-btn small hero-settings-btn ${showOptions ? 'active' : ''}`}
+                      onClick={() => setShowOptions((v) => !v)}
+                      title="Track Settings"
+                      aria-label="Track settings"
+                      aria-expanded={showOptions}
+                    >
+                      <Settings2 size={15} />
+                    </button>
+                  )}
                 </div>
                 <span className="spotlight-meta-pill">
                   {formatDuration(selectedSong.duration)} · {selectedSong.bpm} BPM
@@ -538,7 +563,7 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
                     Tier {selectedTier} · {TIER_NAMES[selectedTier]}
                   </span>
                   <span className="meter-stats">
-                    {selectedSong.notes.length.toLocaleString()} notes
+                    {playableNoteCount.toLocaleString()} notes
                   </span>
                 </div>
                 <div className="intensity-pips">
@@ -553,6 +578,79 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
             </div>
 
             <div className="spotlight-body">
+              {/* TRACK SETTINGS (profile 1): opened by the gear next to the pack name */}
+              {isAdmin && showOptions && (
+                <div className="spotlight-options">
+                  {(() => {
+                    const autoDef =
+                      INSTRUMENTS[selectedSong.preferredInstrument ?? suggestAutoInstrument(selectedSong)];
+                    return (
+                      <div className="pack-editor-row">
+                        <label>Song Sound</label>
+                        <select
+                          className="pack-select"
+                          value={instrumentOverrides[selectedSong.id] ?? 'auto'}
+                          onChange={(e) =>
+                            onChangeSongInstrument(
+                              selectedSong.id,
+                              e.target.value as InstrumentId | 'auto'
+                            )
+                          }
+                        >
+                          <option value="auto">
+                            Auto ({autoDef.icon} {autoDef.label})
+                          </option>
+                          {INSTRUMENT_GROUPS.map((grp) => (
+                            <optgroup key={grp.id} label={grp.label}>
+                              {INSTRUMENT_LIST.filter((inst) => inst.group === grp.id).map(
+                                (inst) => (
+                                  <option key={inst.id} value={inst.id}>
+                                    {inst.icon} {inst.label}
+                                  </option>
+                                )
+                              )}
+                            </optgroup>
+                          ))}
+                        </select>
+                      </div>
+                    );
+                  })()}
+
+                  {selectedSong.source === 'imported' && (
+                    <div className="pack-editor-row">
+                      <label>Pack</label>
+                      <select
+                        className="pack-select"
+                        value={selectedSong.pack || 'Custom Songs'}
+                        onChange={(e) =>
+                          onUpdateSong({
+                            ...selectedSong,
+                            pack: e.target.value,
+                            packSource: 'manual',
+                          })
+                        }
+                      >
+                        {packChoices.map((p) => (
+                          <option key={p} value={p}>
+                            {p}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                  )}
+
+                  {selectedSong.source === 'imported' && (
+                    <button
+                      className="btn-secondary"
+                      style={{ height: 32, fontSize: '0.84rem' }}
+                      onClick={() => onDeleteSong(selectedSong.id)}
+                    >
+                      <Trash2 size={14} /> Remove Track
+                    </button>
+                  )}
+                </div>
+              )}
+
               {/* DIFFICULTY CARDS */}
               <div className="diff-selector">
                 {DIFFICULTIES.map((d) => {
@@ -624,94 +722,13 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
                 )}
               </div>
 
-              {/* 2-COLUMN BOTTOM DECK: TOP SCORES + SOUND / PERSONAL BEST */}
+              {/* 2-COLUMN BOTTOM DECK: TOP SCORES + PERSONAL BEST */}
               <div className="spotlight-bottom-deck">
                 {/* LEFT: LEADERBOARD */}
                 <div className="spotlight-lb">
                   <div className="spotlight-section-head">
                     <span>Top Scores</span>
-                    {isAdmin && (
-                      <button
-                        className={`icon-btn small ${showOptions ? 'active' : ''}`}
-                        onClick={() => setShowOptions((v) => !v)}
-                        title="Track Settings"
-                      >
-                        <Settings2 size={14} />
-                      </button>
-                    )}
                   </div>
-
-                  {isAdmin && showOptions && (
-                    <div className="spotlight-options">
-                      {(() => {
-                        const autoDef =
-                          INSTRUMENTS[selectedSong.preferredInstrument ?? suggestAutoInstrument(selectedSong)];
-                        return (
-                          <div className="pack-editor-row">
-                            <label>Song Sound</label>
-                            <select
-                              className="pack-select"
-                              value={instrumentOverrides[selectedSong.id] ?? 'auto'}
-                              onChange={(e) =>
-                                onChangeSongInstrument(
-                                  selectedSong.id,
-                                  e.target.value as InstrumentId | 'auto'
-                                )
-                              }
-                            >
-                              <option value="auto">
-                                Auto ({autoDef.icon} {autoDef.label})
-                              </option>
-                              {INSTRUMENT_GROUPS.map((grp) => (
-                                <optgroup key={grp.id} label={grp.label}>
-                                  {INSTRUMENT_LIST.filter((inst) => inst.group === grp.id).map(
-                                    (inst) => (
-                                      <option key={inst.id} value={inst.id}>
-                                        {inst.icon} {inst.label}
-                                      </option>
-                                    )
-                                  )}
-                                </optgroup>
-                              ))}
-                            </select>
-                          </div>
-                        );
-                      })()}
-
-                      {selectedSong.source === 'imported' && (
-                        <div className="pack-editor-row">
-                          <label>Pack</label>
-                          <select
-                            className="pack-select"
-                            value={selectedSong.pack || 'Custom Songs'}
-                            onChange={(e) =>
-                              onUpdateSong({
-                                ...selectedSong,
-                                pack: e.target.value,
-                                packSource: 'manual',
-                              })
-                            }
-                          >
-                            {packChoices.map((p) => (
-                              <option key={p} value={p}>
-                                {p}
-                              </option>
-                            ))}
-                          </select>
-                        </div>
-                      )}
-
-                      {selectedSong.source === 'imported' && (
-                        <button
-                          className="btn-secondary"
-                          style={{ height: 32, fontSize: '0.84rem' }}
-                          onClick={() => onDeleteSong(selectedSong.id)}
-                        >
-                          <Trash2 size={14} /> Remove Track
-                        </button>
-                      )}
-                    </div>
-                  )}
 
                   {selectedScores.length === 0 ? (
                     <div className="lb-empty-card">No scores yet</div>
@@ -738,24 +755,8 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
                   )}
                 </div>
 
-                {/* RIGHT: SOUND + YOUR BEST */}
+                {/* RIGHT: YOUR BEST */}
                 <div className="spotlight-side-col">
-                  {(() => {
-                    const soundDef =
-                      INSTRUMENTS[
-                        resolvePlayerInstrument(selectedSong, instrumentOverrides, playerSound)
-                      ];
-                    return (
-                      <button className="spotlight-card sound-card" onClick={onOpenSoundMenu}>
-                        <div className="spotlight-section-head">
-                          <span>Sound</span>
-                          <span>{soundDef.icon}</span>
-                        </div>
-                        <span className="inst-readonly">{soundDef.label}</span>
-                      </button>
-                    );
-                  })()}
-
                   {(() => {
                     const myBest = myBestBySong.get(selectedSong.id);
                     const activeProf = profileMap.get(activeProfileId);
