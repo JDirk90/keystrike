@@ -110,8 +110,9 @@ function cleanTitleFromFilename(fileName: string): string {
 export function cleanSongBoundaries(inputNotes: NoteEvent[]): {
   notes: NoteEvent[];
   duration: number;
+  shift: number;
 } {
-  if (inputNotes.length === 0) return { notes: [], duration: 0 };
+  if (inputNotes.length === 0) return { notes: [], duration: 0, shift: 0 };
 
   let notes = [...inputNotes].sort((a, b) => a.time - b.time || a.midi - b.midi);
 
@@ -152,7 +153,7 @@ export function cleanSongBoundaries(inputNotes: NoteEvent[]): {
   }
 
   const duration = notes.reduce((acc, n) => Math.max(acc, n.time + n.duration), 0);
-  return { notes, duration };
+  return { notes, duration, shift }; // shift: seconds removed from the start (pedal times must move too)
 }
 
 /**
@@ -290,11 +291,30 @@ export async function parseMidiFile(file: File, folderHint?: string): Promise<So
     deduped.push(n);
   }
 
+  // Sustain pedal (CC 64) from every track, as down..up intervals. The audio converter writes it;
+  // most downloaded MIDIs have none. Used to tell pedal-held notes from finger-held ones.
+  const pedalEvents = midi.tracks
+    .flatMap((t) => (t.controlChanges[64] ?? []).map((c) => ({ t: c.time, down: c.value >= 0.5 })))
+    .sort((a, b) => a.t - b.t);
+  const rawPedal: [number, number][] = [];
+  let pedalStart: number | null = null;
+  for (const ev of pedalEvents) {
+    if (ev.down && pedalStart === null) pedalStart = ev.t;
+    else if (!ev.down && pedalStart !== null) {
+      if (ev.t > pedalStart) rawPedal.push([pedalStart, ev.t]);
+      pedalStart = null;
+    }
+  }
+  if (pedalStart !== null) rawPedal.push([pedalStart, midi.duration]);
+
   // Hands that are really a Middle C guess (e.g. from the audio converter) get the smarter split too
   if (!singleTrack && handsLookMachineSplit(deduped)) singleTrack = true;
   const cleaned = cleanSongBoundaries(singleTrack ? assignHandsAuto(deduped) : deduped);
   const finalNotes = cleaned.notes;
   const duration = cleaned.duration;
+  const pedal = rawPedal
+    .map(([a, b]) => [Math.max(0, a - cleaned.shift), Math.max(0, b - cleaned.shift)] as [number, number])
+    .filter(([a, b]) => b > a);
   // Prefer clean filename over MIDI header track name (MIDI headers often say "Piano" or "Track 1")
   const title = cleanTitleFromFilename(file.name) || midi.name?.trim() || 'Imported MIDI';
   const { pack, suggestedArtist, fromFolder } = detectSongPack(`${title} ${file.name}`, folderHint);
@@ -316,6 +336,7 @@ export async function parseMidiFile(file: File, folderHint?: string): Promise<So
     format: 'midi',
     singleTrack,
     autoHandsVersion: singleTrack ? AUTO_HANDS_VERSION : undefined,
+    pedal: pedal.length ? pedal : undefined,
     addedAt: Date.now(),
   };
 }

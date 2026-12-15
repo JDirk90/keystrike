@@ -38,7 +38,7 @@ import {
   resolvePlayerInstrument,
   suggestAutoInstrument,
 } from '../engine/instruments';
-import { ALL_PACK_NAMES, displayArtist, getPackMeta, THEME_PACKS } from '../engine/wishlistPacks';
+import { ALL_PACK_NAMES, displayArtist, getPackMeta } from '../engine/wishlistPacks';
 
 interface LibraryViewProps {
   songs: SongData[];
@@ -171,34 +171,30 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
     return map;
   }, [scores, activeProfileId]);
 
-  // Group 1: By Intensity Tier (1..10), grouped by Theme Pack within each Tier
+  // Group 1: By Intensity Tier (1..10). Inside a tier, easiest to hardest by the song's hidden
+  // difficulty score (the same score the tiers are cut from), then A–Z for ties. The pack still
+  // shows as each song's emoji.
   const tierGroups = useMemo(() => {
-    const byTier = new Map<number, Map<string, SongData[]>>();
+    const scoreOf = new Map<string, number>();
+    for (const s of filteredSongs) {
+      scoreOf.set(s.id, s.intensityMetrics?.rawScore ?? analyzeSongIntensity(s.notes, s.duration).rawScore);
+    }
+    const byTier = new Map<number, SongData[]>();
     for (const s of filteredSongs) {
       const t = getTier(s);
-      const pack = s.pack || 'Custom Songs';
-      if (!byTier.has(t)) byTier.set(t, new Map());
-      const pm = byTier.get(t)!;
-      if (!pm.has(pack)) pm.set(pack, []);
-      pm.get(pack)!.push(s);
+      if (!byTier.has(t)) byTier.set(t, []);
+      byTier.get(t)!.push(s);
     }
-
-    const packOrder = new Map(THEME_PACKS.map((p, idx) => [p.name, idx]));
     return Array.from(byTier.keys())
       .sort((a, b) => a - b)
       .map((tier) => {
-        const pm = byTier.get(tier)!;
-        const packs = Array.from(pm.entries())
+        const songs = byTier
+          .get(tier)!
           .sort(
-            ([a], [b]) =>
-              (packOrder.get(a) ?? 999) - (packOrder.get(b) ?? 999) || a.localeCompare(b)
-          )
-          .map(([packName, list]) => ({
-            packName,
-            songs: list.sort((a, b) => compareAZ(a.title, b.title)),
-          }));
-        const count = packs.reduce((sum, p) => sum + p.songs.length, 0);
-        return { tier, count, packs };
+            (a, b) =>
+              (scoreOf.get(a.id) ?? 0) - (scoreOf.get(b.id) ?? 0) || compareAZ(a.title, b.title)
+          );
+        return { tier, count: songs.length, songs };
       });
   }, [filteredSongs]);
 
@@ -449,8 +445,7 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
           {filteredSongs.length === 0 ? (
             <div className="empty-state">No tracks match</div>
           ) : groupBy === 'tier' ? (
-            tierGroups.map(({ tier, count, packs }) => {
-              const allTierSongs = packs.flatMap((p) => p.songs);
+            tierGroups.map(({ tier, count, songs: allTierSongs }) => {
               const beaten = allTierSongs.filter((s) => myBestBySong.has(s.id)).length;
               const cleared = beaten > 0 && beaten === count;
               const foldKey = `tier:${tier}`;
@@ -728,6 +723,7 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
                           <span className="lb-rank">#{i + 1}</span>
                           <span className="lb-name">
                             {p?.avatar ?? '🎹'} {p?.name ?? 'Player'}
+                            {sc.littleHands && <span title="Little Hands"> ✋</span>}
                             {sc.playDifficulty && (
                               <em className={`mini-diff-tag d-${sc.playDifficulty}`}>
                                 {PLAY_DIFFICULTY_INFO[sc.playDifficulty].short}

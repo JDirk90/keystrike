@@ -18,6 +18,15 @@ import {
   type KeyRect,
 } from '../engine/musicUtils';
 import { buildDifficultyNotes, PLAY_DIFFICULTY_INFO } from '../engine/difficultyEngine';
+import { applyHandReach } from '../engine/handReach';
+import {
+  PEDAL_SETTINGS,
+  QUICK_CHANGE_SEC,
+  cleanPedal,
+  pedalChanges,
+  pedalDownAt,
+  pedalRoles,
+} from '../engine/pedal';
 import { midiInput } from '../engine/midiInput';
 import { audioSynth } from '../engine/audioSynth';
 
@@ -69,6 +78,8 @@ interface PianoHighwayProps {
   isPlaying: boolean;
   seekTrigger: { time: number; seq: number } | null;
   restartSeq: number;
+  /** ✋ Little Hands player: no chords or holds wider than a 5th (engine/handReach.ts) */
+  littleHands?: boolean;
   /** Practising one section: only its notes show and count, and it loops with breathing room. */
   practiceRange?: { start: number; end: number } | null;
   settings: AppSettings;
@@ -247,6 +258,7 @@ export const PianoHighway: React.FC<PianoHighwayProps> = React.memo(({
   seekTrigger,
   restartSeq,
   practiceRange,
+  littleHands = false,
   settings,
   onTimeUpdate,
   onStatsUpdate,
@@ -256,9 +268,24 @@ export const PianoHighway: React.FC<PianoHighwayProps> = React.memo(({
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const containerRef = useRef<HTMLDivElement | null>(null);
 
+  // Pedal (engine/pedal.ts): the song's real part (fullPedal) drives the bar release rule and
+  // Listen's auto-pedal; per level it is split between the player (levelPedal, drawn) and
+  // auto-pedal (autoPedalSpans). Easy/Medium: all auto. Hard: long presses are the player's.
+  // Expert: all the player's.
+  const fullPedal = React.useMemo(() => cleanPedal(song?.pedal), [song]);
+  const pedalSplit = React.useMemo(() => pedalRoles(fullPedal, playDifficulty), [fullPedal, playDifficulty]);
+  const levelPedal = pedalSplit.player;
+  const autoPedalSpans = pedalSplit.auto;
+  const levelPedalChanges = React.useMemo(() => pedalChanges(levelPedal), [levelPedal]);
+
+  // The notes this run uses: the difficulty level's pick, then the hand reach rules (impossible
+  // holds/chords fixed for everyone; Little Hands players get a 5th limit). Saved songs never change.
   const activeNotes = React.useMemo(
-    () => (song ? buildDifficultyNotes(song.notes, playDifficulty) : []),
-    [song, playDifficulty]
+    () =>
+      song
+        ? applyHandReach(buildDifficultyNotes(song.notes, playDifficulty), littleHands, fullPedal)
+        : [],
+    [song, playDifficulty, littleHands, fullPedal]
   );
 
   // Mutable simulation refs for zero-jank 60/120fps loop
@@ -272,6 +299,10 @@ export const PianoHighway: React.FC<PianoHighwayProps> = React.memo(({
     tempo,
     isPlaying,
     practiceRange,
+    levelPedal,
+    fullPedal,
+    autoPedalSpans,
+    levelPedalChanges,
     settings,
     onTimeUpdate,
     onStatsUpdate,
@@ -288,6 +319,10 @@ export const PianoHighway: React.FC<PianoHighwayProps> = React.memo(({
     tempo,
     isPlaying,
     practiceRange,
+    levelPedal,
+    fullPedal,
+    autoPedalSpans,
+    levelPedalChanges,
     settings,
     onTimeUpdate,
     onStatsUpdate,
@@ -305,6 +340,14 @@ export const PianoHighway: React.FC<PianoHighwayProps> = React.memo(({
   const sustainRef = useRef<boolean>(false);
   const lastBeatIndexRef = useRef<number>(-999);
   const lastCountRef = useRef<number>(0); // which 3-2-1 count-in click last played
+  // Auto-pedal (Easy / Medium / Listen): whether the game is currently holding the pedal down
+  const autoPedalRef = useRef(false);
+  const setAutoPedal = (down: boolean) => {
+    if (autoPedalRef.current === down) return;
+    autoPedalRef.current = down;
+    audioSynth.setAutoSustain(down);
+    midiInput.sendSustain(down, propsRef.current.settings.rolandMidiChannel ?? 4);
+  };
   // Soft glow over where each hand plays next (slides ahead of hand moves)
   const handZonesRef = useRef({
     left: { x0: 0, x1: 0, alpha: 0 },
@@ -442,6 +485,7 @@ export const PianoHighway: React.FC<PianoHighwayProps> = React.memo(({
   // Silence any ringing backing/demo notes when paused or unmounted
   useEffect(() => {
     if (!isPlaying) {
+      setAutoPedal(false);
       audioSynth.stopAll();
       midiInput.stopAllOutputNotes();
     }
@@ -449,6 +493,7 @@ export const PianoHighway: React.FC<PianoHighwayProps> = React.memo(({
 
   useEffect(() => {
     return () => {
+      setAutoPedal(false);
       audioSynth.stopAll();
       midiInput.stopAllOutputNotes();
     };
@@ -977,6 +1022,14 @@ export const PianoHighway: React.FC<PianoHighwayProps> = React.memo(({
             }
           }
 
+          // Auto-pedal: the game presses the pedal for its share of the real pedal part (all of it on
+          // Easy / Medium and in Listen, the short presses on Hard, none on Expert)
+          {
+            const spans =
+              curMode === 'listen' ? propsRef.current.fullPedal : propsRef.current.autoPedalSpans;
+            setAutoPedal(PEDAL_SETTINGS.autoPedal && pedalDownAt(spans, currentTimeRef.current));
+          }
+
           // Metronome click
           if (curSettings.metronome && curSong.bpm > 0 && currentTimeRef.current >= -1.5) {
             const beatSec = 60 / curSong.bpm;
@@ -1010,7 +1063,7 @@ export const PianoHighway: React.FC<PianoHighwayProps> = React.memo(({
               if (n.time >= prevTime - 0.16 && n.time <= currentTimeRef.current) {
                 st.backingPlayed = true;
                 st.status = 'hit';
-                const durSec = Math.max(0.09, n.duration / curTempo);
+                const durSec = Math.max(0.09, (n.soundDuration ?? n.duration) / curTempo); // full ringing length
                 if (usePianoSpeakers) {
                   midiInput.playOutputNote(n.midi, n.velocity * 0.92, durSec, rolandCh);
                 } else {
@@ -1035,7 +1088,7 @@ export const PianoHighway: React.FC<PianoHighwayProps> = React.memo(({
               if (!st || st.backingPlayed) continue;
               if (n.time >= prevTime - 0.16 && n.time <= currentTimeRef.current) {
                 st.backingPlayed = true;
-                const durSec = Math.max(0.09, n.duration / curTempo);
+                const durSec = Math.max(0.09, (n.soundDuration ?? n.duration) / curTempo); // full ringing length
                 if (usePianoSpeakers) {
                   midiInput.playOutputNote(n.midi, n.velocity * 0.62, durSec, rolandCh);
                 } else {
@@ -1249,6 +1302,38 @@ export const PianoHighway: React.FC<PianoHighwayProps> = React.memo(({
         ctx.beginPath();
         ctx.rect(0, 0, cssW, strikeY);
         ctx.clip();
+
+        // PEDAL (the player's share: long presses on Hard, everything on Expert): a faint
+        // full-width band while the pedal should be down, a line where to press, and a bright line
+        // at each quick change (lift and press again), like the kick-drum line in drum games.
+        // Behind the notes. Not in Listen (auto-pedal plays it all there).
+        {
+          const spans = propsRef.current.levelPedal;
+          if (PEDAL_SETTINGS.showPedal && spans.length && curMode !== 'listen') {
+            const pedalColor = curSettings.theme === 'studio' ? '#b45309' : '#fbbf24';
+            ctx.save();
+            ctx.fillStyle = pedalColor;
+            spans.forEach(([a, b], i) => {
+              if (b < tNow - 0.5 || a > tVisibleEnd) return;
+              const yPress = strikeY - (a - tNow) * pxPerSec;
+              const yLift = strikeY - (b - tNow) * pxPerSec;
+              ctx.globalAlpha = 0.08;
+              ctx.fillRect(0, yLift, cssW, yPress - yLift);
+              const afterQuickChange = i > 0 && a - spans[i - 1][1] <= QUICK_CHANGE_SEC;
+              if (!afterQuickChange) {
+                ctx.globalAlpha = 0.5;
+                ctx.fillRect(0, yPress - 1, cssW, 2);
+              }
+            });
+            ctx.globalAlpha = 0.9;
+            for (const t of propsRef.current.levelPedalChanges) {
+              if (t < tNow - 0.5 || t > tVisibleEnd) continue;
+              const y = strikeY - (t - tNow) * pxPerSec;
+              ctx.fillRect(0, y - 1.5, cssW, 3);
+            }
+            ctx.restore();
+          }
+        }
 
         // Render white-key bars first, then black-key bars on top so chords stay crisp
         for (const passBlack of [false, true]) {
@@ -1544,10 +1629,10 @@ export const PianoHighway: React.FC<PianoHighwayProps> = React.memo(({
           if (zone.alpha < 0.02) continue;
           ctx.save();
           ctx.fillStyle = hand === 'right' ? colors.rightFill : colors.leftFill;
-          ctx.globalAlpha = zone.alpha * 0.1;
+          ctx.globalAlpha = zone.alpha * 0.2; // tint over the keys (was 0.1; Jaden: "more colour")
           ctx.fillRect(zone.x0, strikeY, zone.x1 - zone.x0, pianoH);
-          ctx.globalAlpha = zone.alpha * 0.75;
-          ctx.fillRect(zone.x0, strikeY - 3, zone.x1 - zone.x0, 3);
+          ctx.globalAlpha = zone.alpha * 0.95; // solid bar just inside the keyboard's top edge
+          ctx.fillRect(zone.x0, strikeY + 2, zone.x1 - zone.x0, 4);
           ctx.restore();
         }
       }

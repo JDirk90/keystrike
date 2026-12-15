@@ -629,6 +629,7 @@ export function App() {
           handMode,
           playDifficulty,
           tempo,
+          littleHands: Boolean(activeProfile.littleHands) || undefined,
           date: Date.now(),
         };
         await saveHighScore(entry);
@@ -992,6 +993,7 @@ export function App() {
               seekTrigger={seekTrigger}
               restartSeq={restartSeq}
               practiceRange={practice}
+              littleHands={Boolean(activeProfile?.littleHands)}
               settings={settings}
               onTimeUpdate={handleTimeUpdate}
               onStatsUpdate={setStats}
@@ -1093,6 +1095,7 @@ export function App() {
                   <h2>{activeSong.title}</h2>
                   <p className="results-player">
                     {activeProfile?.avatar} {activeProfile?.name} ·{' '}
+                    {activeProfile?.littleHands ? '✋ ' : ''}
                     {PLAY_DIFFICULTY_INFO[playDifficulty].label}
                     {!completionModal.ranked && ' · Practice (Unranked)'}
                   </p>
@@ -1196,6 +1199,7 @@ export function App() {
                               <span className="lb-rank">#{idx + 1}</span>
                               <span className="lb-name">
                                 {p?.avatar ?? '🎹'} {p?.name ?? 'Player'}
+                                {sc.littleHands ? ' ✋' : ''}
                               </span>
                               <span className="lb-acc">{sc.accuracy}%</span>
                               <span className="lb-score">{sc.score.toLocaleString()}</span>

@@ -33,6 +33,7 @@ export const ProfileModal: React.FC<ProfileModalProps> = ({
   const [avatar, setAvatar] = useState(PROFILE_AVATARS[12]); // 🦊
   const [color, setColor] = useState(PROFILE_COLORS[0]);
   const [sparkStyle, setSparkStyle] = useState<SparkStyle>('stars');
+  const [littleHands, setLittleHands] = useState(false);
 
   const openCreate = () => {
     setEditingId(null);
@@ -40,6 +41,7 @@ export const ProfileModal: React.FC<ProfileModalProps> = ({
     setAvatar(PROFILE_AVATARS[(profiles.length * 3 + 12) % PROFILE_AVATARS.length]);
     setColor(PROFILE_COLORS[profiles.length % PROFILE_COLORS.length]);
     setSparkStyle(SPARK_STYLE_OPTIONS[(profiles.length + 1) % SPARK_STYLE_OPTIONS.length].id);
+    setLittleHands(false);
     setShowEditor(true);
   };
 
@@ -49,6 +51,7 @@ export const ProfileModal: React.FC<ProfileModalProps> = ({
     setAvatar(p.avatar);
     setColor(p.color);
     setSparkStyle(p.sparkStyle ?? 'sparks');
+    setLittleHands(Boolean(p.littleHands));
     setShowEditor(true);
   };
 
@@ -67,6 +70,7 @@ export const ProfileModal: React.FC<ProfileModalProps> = ({
             avatar,
             color,
             sparkStyle,
+            littleHands,
           },
           false
         );
@@ -79,6 +83,7 @@ export const ProfileModal: React.FC<ProfileModalProps> = ({
           avatar,
           color,
           sparkStyle,
+          littleHands,
           createdAt: Date.now(),
         },
         true
@@ -247,6 +252,16 @@ export const ProfileModal: React.FC<ProfileModalProps> = ({
                   ))}
                 </div>
               </div>
+
+              {/* LITTLE HANDS: no chords or holds wider than a 5th for this player */}
+              <label className="toggle-row">
+                <div className="toggle-title">✋ Little Hands</div>
+                <input
+                  type="checkbox"
+                  checked={littleHands}
+                  onChange={(e) => setLittleHands(e.target.checked)}
+                />
+              </label>
 
               <div className="results-actions">
                 <button

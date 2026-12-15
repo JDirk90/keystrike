@@ -247,6 +247,12 @@ export async function loadImportedSongs(): Promise<SongData[]> {
     const cleaned = cleanSongBoundaries(notes);
     notes = cleaned.notes;
     const duration = cleaned.duration || s.duration;
+    const pedal =
+      s.pedal && cleaned.shift > 0
+        ? s.pedal
+            .map(([a, b]) => [Math.max(0, a - cleaned.shift), Math.max(0, b - cleaned.shift)] as [number, number])
+            .filter(([a, b]) => b > a)
+        : s.pedal;
 
     // Always recompute intensity with latest calibrated curve
     const metrics = analyzeSongIntensity(notes, duration);
@@ -262,6 +268,7 @@ export async function loadImportedSongs(): Promise<SongData[]> {
       duration,
       singleTrack,
       autoHandsVersion,
+      pedal,
       pack,
       intensityTier: metrics.tier,
       intensityMetrics: metrics,

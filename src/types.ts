@@ -45,6 +45,7 @@ export interface NoteEvent {
   name: string; // e.g. "C4"
   /** True when simplified out by Easy/Medium/Hard (can still play softly in backing audio) */
   backingOnly?: boolean;
+  soundDuration?: number; // full ringing length when the bar was shortened (engine/handReach.ts); playback uses this
 }
 
 export interface IntensityMetrics {
@@ -75,6 +76,7 @@ export interface SongData {
   singleTrack?: boolean; // true = the file didn't really say which hand plays what, so the game decides
   splitPoint?: number; // old fixed hand-split line (no longer used; kept so older saved songs still load)
   autoHandsVersion?: number; // which version of the automatic hand splitter assigned this song's hands
+  pedal?: [number, number][]; // sustain pedal down..up intervals in seconds, read from the file (MIDI CC 64)
   addedAt: number;
 }
 
@@ -90,6 +92,7 @@ export interface PlayerProfile {
   sparkStyle?: SparkStyle;
   preferredDifficulty?: PlayDifficulty;
   soundChoice?: InstrumentId; // the player's pick in the Sound menu; undefined = each song's own sound
+  littleHands?: boolean; // ✋ Little Hands: no chords or holds wider than a 5th (see engine/handReach.ts)
   badge?: string;
   createdAt: number;
 }
@@ -110,6 +113,7 @@ export interface HighScoreEntry {
   handMode: HandMode;
   playDifficulty?: PlayDifficulty;
   tempo: number; // e.g. 1.0
+  littleHands?: boolean; // played with ✋ Little Hands on (shown next to the score)
   date: number;
 }
 

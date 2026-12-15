@@ -772,6 +772,33 @@ export class MidiInputManager {
   }
 
   /**
+   * Sustain pedal (MIDI CC 64) to the connected piano, for auto-pedal (engine/pedal.ts). Goes the
+   * same way as Listen notes: native Android MIDI or USB. Returns false if no piano output.
+   */
+  public sendSustain(down: boolean, channel1Based = 4): boolean {
+    const ch = Math.max(0, Math.min(15, Math.round(channel1Based) - 1));
+    const bytes = [0xb0 | ch, 64, down ? 127 : 0];
+    if (isNativeAndroidMidi()) {
+      if (!this.hasUsbMidiOutput()) return false;
+      NativeMidi.sendMidi({ bytes, transport: 'all' }).catch(() => undefined);
+      return true;
+    }
+    if (!this.midiAccess) return false;
+    let sent = false;
+    this.midiAccess.outputs.forEach((output) => {
+      if (output.state === 'connected') {
+        try {
+          output.send(bytes);
+          sent = true;
+        } catch {
+          // ignore transient output errors
+        }
+      }
+    });
+    return sent;
+  }
+
+  /**
    * Immediately silences all scheduled outgoing USB MIDI notes (on pause, seek, exit, or restart).
    */
   public stopAllOutputNotes() {

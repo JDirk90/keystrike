@@ -125,11 +125,30 @@ export class PianoAudioSynth {
     this.ensureContext();
   }
 
+  // The tablet sound sustains if the player's real pedal OR the game's auto-pedal is down
+  private physicalSustain = false;
+  private autoSustain = false;
+
+  /** The player's own sustain pedal. */
   public setSustain(down: boolean) {
+    this.physicalSustain = down;
+    this.applySustain();
+  }
+
+  /** Auto-pedal (Easy / Medium / Listen): the game presses the pedal for the player (engine/pedal.ts). */
+  public setAutoSustain(down: boolean) {
+    this.autoSustain = down;
+    this.applySustain();
+  }
+
+  private applySustain() {
+    const down = this.physicalSustain || this.autoSustain;
+    const wasDown = this.sustainDown;
     this.sustainDown = down;
-    if (!down) {
+    if (wasDown && !down) {
+      // Pedal lifted: player notes no longer held by a key stop (backing notes end on their own)
       for (const [key, voice] of this.voices.entries()) {
-        if (!voice.heldByKey) {
+        if (!voice.heldByKey && key.startsWith('player:')) {
           voice.stop(0.24);
           this.voices.delete(key);
         }

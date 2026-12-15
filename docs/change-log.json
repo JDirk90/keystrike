@@ -3,6 +3,102 @@
   "intro": "What changed in each version, and why. Newest first. The Word copy is rebuilt from docs/change-log.json with: npm run docs",
   "entries": [
     {
+      "version": "v17",
+      "date": "2026-12-15",
+      "status": "Built and checked on the PC (rules measured on the whole library; screens clicked through in a hidden browser). Not yet tried on the tablet or the Roland.",
+      "sections": [
+        {
+          "heading": "Tiers view: easiest to hardest inside each tier",
+          "what": [
+            "Inside each tier, songs now run from easiest to hardest by their hidden difficulty score (the same score the tiers are cut from), with A–Z for ties. They are no longer grouped by pack; each song still shows its pack emoji.",
+            "The Packs view is unchanged (packs A–Z, then tier, then A–Z)."
+          ],
+          "why": [
+            "Jaden: sorting by difficulty inside a tier is more useful than by pack. (This replaces the v16 order of pack, then A–Z, inside a tier.)"
+          ],
+          "notes": [
+            "Checked in the real list: in Chill, Row Row Row Your Boat and Baa Baa Black Sheep come first and Für Elise and Canon in D last, with packs mixed."
+          ]
+        },
+        {
+          "heading": "Hand zones: more colour",
+          "what": [
+            "The tint over the keys each hand plays next is twice as strong (20% instead of 10%), and the bar is now solid, 4 pixels tall, and just inside the keyboard's top edge, where it no longer blends into the red strike line."
+          ],
+          "why": [
+            "Jaden: \"slightly less subtle, more colour\"."
+          ]
+        },
+        {
+          "heading": "Hand reach: no impossible stretches, plus ✋ Little Hands",
+          "what": [
+            "For everyone, on every level: if a hand has to start a note more than an octave away from a note it is still holding, the held note now ends at that moment (\"let go, then move\"). Nothing is dropped or moved to another key.",
+            "New ✋ Little Hands switch in each player's settings (under Hit Effect). For that player the limit is a 5th (C up to G: 5 white keys) instead of an octave, and chords wider than that shrink: the right hand keeps its top note (usually the tune), the left hand its bottom note (the bass), plus any others within reach. Trimmed notes are not deleted: \"Fill In Extra Notes\" still plays them, so the song still sounds full.",
+            "Hand jumps are left alone. Easy and Medium never give one hand two notes at once, so for those levels only the held-note rule matters.",
+            "A Little Hands player sees ✋ next to the level during play and on the results screen; their scores show ✋ on the leaderboards."
+          ],
+          "why": [
+            "Jaden: some songs were too big for small hands even on easy levels. The cause wasn't chords (Easy and Medium have none per hand) but held notes: audio-converted songs give notes very long lengths, so a bar said \"keep holding\" while the same hand's next note was far away, up to 53 keys apart, impossible for any hand. About 7% of Easy and Medium notes in 78–92 of the 125 songs. It also made the new SHORT feedback unfair.",
+            "Jaden wanted Little Hands kept minimal: no moving notes to other keys, jumps are fine (\"kids can figure that out\"); just never a chord too wide, playing one note of it where needed. Limits agreed: an octave for everyone, a 5th for Little Hands."
+          ],
+          "notes": [
+            "Measured on all 125 library songs after the change: impossible holds went to zero on every level, for both limits. Too-wide chords went to zero except 3 Expert chords out of 18,736 for Little Hands (notes trickling in just under the \"together\" cutoff). Little Hands hands about 6% of Hard notes and 14% of Expert notes to the game; for everyone else only 3 impossible Expert chords change.",
+            "The rules live in src/engine/handReach.ts and run fresh each time a song starts; saved songs are never changed. They take a few milliseconds per song.",
+            "HOW TO UNDO (any time later): in src/engine/handReach.ts set REACH_LIMITS.everyone = null (both rules off for normal players) and/or REACH_LIMITS.littleHands = null (Little Hands does nothing). Because nothing is stored, that fully restores the old charts. To remove the switch itself, delete the \"Little Hands\" toggle in ProfileModal.tsx; old scores keep their ✋ mark harmlessly."
+          ]
+        },
+        {
+          "heading": "Realistic note lengths: pedal and one-note-at-a-time release rules",
+          "what": [
+            "Songs now keep their sustain-pedal presses from the file (MIDI CC 64). The audio converter already writes them; most downloaded MIDIs have none.",
+            "Pedal rule: if the pedal is down when a hand plays its next note, the earlier note's bar ends there. The pedal keeps it ringing, so the finger can let go.",
+            "One-note-at-a-time rule: when a hand never plays two notes at once in the chart (Easy and Medium always), each of its notes ends when that hand's next note starts.",
+            "Everything else keeps its written length (likely a real finger hold); only the hand reach rules apply to it.",
+            "The sound is unchanged: a shortened bar keeps its full ringing length for Listen and \"Fill In Extra Notes\".",
+            "The ✋ no longer shows on the play screen (it stays on the results screen and next to scores)."
+          ],
+          "why": [
+            "Jaden asked whether the over-long holds from converted songs had been removed before the reach rules. They hadn't: on Easy and Medium about 12–15% of notes still rang on into the same hand's next note, and nearly half of the \"long\" notes (which earn hold bonus and can show SHORT) were really just pedal sound. Kids playing correctly were told to hold notes they should let go.",
+            "Jaden didn't want a special case for audio-converted songs. The pedal data separates the two kinds of length: in the 58 pedal songs, the pedal explained 86% of the ringing-over notes (50% ended exactly at a pedal lift, 36% had the pedal down at the next note). Every converter song with ringing-over notes has pedal data; the 65 songs without pedal are downloaded or arranged MIDIs whose lengths were written on purpose.",
+            "Holding a note while the same hand plays others does happen in real music (melody over moving notes, notes building into a chord), mostly from intermediate level up, so the rules leave written lengths alone unless the pedal or a single-line part says otherwise.",
+            "Top note (right hand) / bottom note (left hand) stays the rule for wide chords: those outer notes are usually the tune and the bass; the middle notes fill out the harmony. Keeping the note nearest the middle would keep hands closer but would usually give kids filler instead of the tune."
+          ],
+          "notes": [
+            "Measured through the game's own import on all 125 songs: notes ringing into the hand's next note went from about 15% to 0% on Easy and Medium, and from about 24% to 7% on Hard and Expert (the rest are pedal-up holds and written lengths). The share of notes that count as long holds fell from about 24% to 17% on the easy levels. Every shortened bar keeps its full sound. About 2 ms per song.",
+            "Songs imported before v17 were saved without their pedal data (the original files aren't kept), so re-import them or use PC Sync to get the pedal rule. The one-note-at-a-time rule works on them already.",
+            "HOW TO UNDO: in src/engine/handReach.ts set RELEASE_RULES.pedal = false and/or RELEASE_RULES.singleLine = false. Nothing is stored by these rules (the pedal data on songs is harmless if unused).",
+            "Future idea (Jaden): a pedal lane showing when to press and release the sustain pedal, scored on harder levels. The game now has the pedal timings it would need, and it already detects the Roland's pedal."
+          ]
+        },
+        {
+          "heading": "Pedal by level: auto-pedal, plus long presses on Hard and the full pedal on Expert",
+          "what": [
+            "Easy and Medium: the player never deals with the pedal. Auto-pedal presses it for them at the song's pedal times, so their notes ring like the recording: the Roland gets the pedal over MIDI (Android app or USB, the same way as Listen notes), and the tablet's own sound sustains too. Nothing about the pedal is shown.",
+            "Hard: the player takes every long press (1.5 seconds or more); auto-pedal does all the shorter ones (the quick \"pedal changes\"). Typical song: about 3.6 player presses a minute, nearly all simple hold-and-lift, covering about 35% of the time the pedal is down.",
+            "Expert: the full, real pedal part, all the player's (about 38 pedal actions a minute, 28 of them quick changes).",
+            "Listen (any level): auto-pedal for the whole part, so the demo sounds like the recording.",
+            "The player's share is drawn behind the notes: a faint amber band while the pedal should be down, a gold line where to press, and a bright line at each quick change (lift and press again), like the kick-drum line in drum games. Not in Listen. Not scored yet.",
+            "The song's real pedal part decides which bars end early (the pedal release rule) on every level.",
+            "Safety: presses longer than 15 seconds are ignored as glitches (a stuck pedal in the file), presses shorter than 0.15 s as jitter, and auto-pedal always lets go when playback stops or the song ends."
+          ],
+          "why": [
+            "Jaden: the pedal release rule had to be visible, Easy/Medium players shouldn't touch the pedal, no separate pedal lane (horizontal lines and a band instead, like Guitar Hero's kick drum), and Hard should use much less pedal than Expert.",
+            "Measured on the 56 songs with pedal: down a median 72% of the song, about 45 presses a minute, 77% of lifts re-pressed within 0.3 s. Pedalling is mostly \"keep it down, flick it at each change\".",
+            "First try for Hard was a thinned pedal part (skip quick changes closer than 3 s). Tested against the real pedal on all 56 songs for effort and \"mud\" (how long clashing notes, a semitone or whole tone apart, ring together because the pedal stays down): thinning by time added a lot of mud; thinning by harmony (keep a change only when the bass note changes) was about 9 times cleaner but only cut effort by about 30%; mixes of the two, and a \"skip the cheapest changes first\" version, were in between or worse. Any thinning of a real pedal part adds mud.",
+            "A \"big obvious presses only\" idea (long presses after a real lift) didn't work: 22 of the 56 songs had none. One-section-per-song was rejected by Jaden. Jaden's idea, \"pedals of a certain length, not the quick change ones\", worked: counting every press, 1.5 s or longer leaves only 8 songs with none. Jaden leaned to 1.5 s over 2 s; agreed (a 1.5 s press is still clearly a hold, since quick changes last about 0.4 s).",
+            "Splitting the real part between the player and auto-pedal means nothing is ever muddier than the recording; a missed press just sounds a little dry.",
+            "The 15-second glitch guard and release-at-end came from the other agent's check of the files (Aerith's Theme had a pedal held for the whole song; Hyrule Castle had a 31-second hold; several songs ended with the pedal down). It fixed the files; the guard means a bad file can't break a song in future."
+          ],
+          "notes": [
+            "NOT YET CHECKED ON THE REAL ROLAND: auto-pedal sends the standard sustain message (MIDI CC 64) on the Roland's channel; it should work, but needs trying, especially over Bluetooth. In the web version over Bluetooth (not the Android app) the Roland doesn't get it. On Hard, the player's own pedal and auto-pedal both talk to the Roland; they take turns, so it should be fine, but worth listening for.",
+            "Checked in a hidden browser with Mamma Mia synced from the PC: Expert and Hard show the band and lines (Hard only the long presses); no errors. Songs imported before v17 need re-importing to get pedal data.",
+            "Piano pedals, for reference: right = sustain (the only one used here), middle = sostenuto (sustains only notes already held) or a practice mute, left = soft (quieter tone). The songs only record the sustain pedal.",
+            "HOW TO UNDO: in src/engine/pedal.ts set PEDAL_SETTINGS.autoPedal = false (no auto-pedal), .showPedal = false (nothing drawn), .hardPlayerMinPress = 0 (Hard gets the full pedal like Expert) or a very large number (Hard is all auto-pedal)."
+          ]
+        }
+      ]
+    },
+    {
       "version": "v16",
       "date": "2026-12-15",
       "status": "Built and tested on the PC (many parts clicked through in a hidden browser). Not yet tried on the tablet or the Roland.",
