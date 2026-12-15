@@ -272,7 +272,7 @@ export const PianoHighway: React.FC<PianoHighwayProps> = React.memo(({
   // Listen's auto-pedal; per level it is split between the player (levelPedal, drawn) and
   // auto-pedal (autoPedalSpans). Easy/Medium: all auto. Hard: long presses are the player's.
   // Expert: all the player's.
-  const fullPedal = React.useMemo(() => cleanPedal(song?.pedal), [song]);
+  const fullPedal = React.useMemo(() => cleanPedal(song?.pedal, song?.notes), [song]);
   const pedalSplit = React.useMemo(() => pedalRoles(fullPedal, playDifficulty), [fullPedal, playDifficulty]);
   const levelPedal = pedalSplit.player;
   const autoPedalSpans = pedalSplit.auto;
@@ -1309,29 +1309,29 @@ export const PianoHighway: React.FC<PianoHighwayProps> = React.memo(({
         ctx.rect(0, 0, cssW, strikeY);
         ctx.clip();
 
-        // PEDAL (the player's share: long presses on Hard, everything on Expert): a faint
-        // full-width band while the pedal should be down, a line where to press, and a bright line
-        // at each quick change (lift and press again), like the kick-drum line in drum games.
-        // Behind the notes. Not in Listen (auto-pedal plays it all there).
+        // PEDAL (the player's share: long presses on Hard, everything on Expert): a yellow band while
+        // the pedal is down, a line where to press after a real lift, and a bright line at each tap
+        // (quick lift and press again), like the kick-drum line in drum games. Behind the notes; shown
+        // in Listen too. (v20: band twice as strong as v17; Jaden kept the v17 lines.)
         {
           const spans = propsRef.current.levelPedal;
-          if (PEDAL_SETTINGS.showPedal && spans.length && curMode !== 'listen') {
-            const pedalColor = curSettings.theme === 'studio' ? '#b45309' : '#fbbf24';
+          if (PEDAL_SETTINGS.showPedal && spans.length) {
+            const light = curSettings.theme === 'studio';
             ctx.save();
-            ctx.fillStyle = pedalColor;
+            ctx.fillStyle = light ? '#b45309' : '#fbbf24';
             spans.forEach(([a, b], i) => {
               if (b < tNow - 0.5 || a > tVisibleEnd) return;
               const yPress = strikeY - (a - tNow) * pxPerSec;
               const yLift = strikeY - (b - tNow) * pxPerSec;
-              ctx.globalAlpha = 0.08;
+              ctx.globalAlpha = light ? 0.2 : 0.16; // the band: pedal down
               ctx.fillRect(0, yLift, cssW, yPress - yLift);
-              const afterQuickChange = i > 0 && a - spans[i - 1][1] <= QUICK_CHANGE_SEC;
-              if (!afterQuickChange) {
-                ctx.globalAlpha = 0.5;
+              const afterTap = i > 0 && a - spans[i - 1][1] <= QUICK_CHANGE_SEC;
+              if (!afterTap) {
+                ctx.globalAlpha = 0.6; // press, after a real lift
                 ctx.fillRect(0, yPress - 1, cssW, 2);
               }
             });
-            ctx.globalAlpha = 0.9;
+            ctx.globalAlpha = 0.95; // bright line at each tap
             for (const t of propsRef.current.levelPedalChanges) {
               if (t < tNow - 0.5 || t > tVisibleEnd) continue;
               const y = strikeY - (t - tNow) * pxPerSec;

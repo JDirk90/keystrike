@@ -2730,3 +2730,11 @@ body,
 .hero-settings-btn {
   background: color-mix(in srgb, var(--panel) 70%, transparent);
 }
+
+/* Required credit for the recorded piano (CC BY 3.0) */
+.sound-credit {
+  font-size: 0.7rem;
+  color: var(--muted);
+  opacity: 0.7;
+  text-align: center;
+}

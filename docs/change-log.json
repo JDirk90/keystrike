@@ -3,6 +3,75 @@
   "intro": "What changed in each version, and why. Newest first. The Word copy is rebuilt from docs/change-log.json with: npm run docs",
   "entries": [
     {
+      "version": "v20",
+      "date": "2026-12-15",
+      "status": "Built and checked on the PC (Jaden listened to the recorded piano on the PC; pedal repairs measured on the library; screens checked in a hidden browser). Not yet tried on the tablet or the Roland.",
+      "sections": [
+        {
+          "heading": "Pedal shown in Listen on Hard and Expert",
+          "what": [
+            "Listen now draws the pedal (band, press lines, change lines) on Hard and Expert, the same part the player would do when playing that level: everything on Expert, the long presses on Hard. Auto-pedal still presses the whole pedal in Listen, so it sounds like the recording."
+          ],
+          "why": [
+            "Jaden expected to see it. v17 hid the pedal in Listen because auto-pedal plays it there, but Listen is how you learn a song by watching: seeing the pedal while hearing it teaches when to use it."
+          ],
+          "notes": [
+            "Checked in a hidden browser: Mamma Mia in Listen on Expert shows the band and lines; no errors.",
+            "Songs imported before v17 have no pedal data and show no pedal on any level until they are re-imported (or re-synced)."
+          ]
+        },
+        {
+          "heading": "Pedal look: stronger yellow band, tap lines kept",
+          "what": [
+            "The yellow band (pedal down) is about twice as strong as in v17. The v17 lines stay: a line where to press after a real lift, and a bright line at each tap (quick lift and press again)."
+          ],
+          "why": [
+            "Jaden found the v17 band too subtle. A version without tap lines (gaps between bands instead) and a lines-only version (no band; dashed line to let go) were tried and discussed; Jaden decided the original idea was right: \"yellow if it's down, yellow line on a tap\"."
+          ],
+          "notes": [
+            "Some songs really do keep the pedal down almost all the time. Zombie (a downloaded arrangement, not a converted song) presses the pedal at the start and then lifts and re-presses it at the same instant at every bar (every 2.86 s), 96 times: down 100% of the song, changed once per bar, a common way piano arrangements are written. The band is constant and the tap lines carry the information.",
+            "Across the 66 songs with pedal: down a median 71% of the song (12% to 95% for most songs). 70% of lifts are taps (under 0.3 s); 11% last over a second, and those up-stretches add up to 22% of song time.",
+            "\"Blue (Da Ba Dee)\": the file was edited on 15 Dec 2026 (21:25) while fixing stuck pedal presses; it now has 56 presses (down 42%) instead of 161 (down 87%). The game copy imported before that still has the old pedal: re-import it. Three presses are now exactly 12.0 s, which looks like a cap applied during the fix rather than the original playing."
+          ]
+        },
+        {
+          "heading": "Recorded grand piano for the tablet/PC sound",
+          "what": [
+            "The \"Grand Piano\" sound on the tablet or PC (when no piano is connected, and for Listen and Fill In Extra Notes) now plays recordings of a real grand piano instead of a synthesised tone. Each note uses the nearest of 30 recordings (one every three notes, A0 to C8), pitched at most one semitone (about 6% faster or slower), which you can't hear as a change in tone. Every one of the 88 keys plays; the full professional Salamander set was itself recorded every three notes. Softer notes sound slightly darker, recordings fade naturally, and letting go damps the note in about a quarter second.",
+            "Until the recordings have loaded (a moment after the game starts), the old synthesised piano plays. The other 22 sounds are unchanged. With the Roland connected, your notes still come from the Roland.",
+            "A one-line credit sits at the bottom of the 🎵 Sound menu, as the licence requires.",
+            "On the tablet/PC, all the song-pack sounds except 8-bit play the recorded grand piano: Grand Piano, Electric Piano, Music Box, Harpsichord, Pipe Organ and Strings. 8-Bit keeps its own chiptune sound, and the 16 extra Sound-menu sounds (choir, trumpet, woof…) keep their own tablet versions. With a piano connected nothing changes: the piano switches to the proper sound for each song. The song screen and play screen still name the song's sound (what the piano will play)."
+          ],
+          "why": [
+            "Dense songs on Expert (\"Blue (Da Ba Dee)\": 5–16 notes at once) sounded like mush through the synthesised piano, which builds every note from a few simple tones that don't blend. Recordings blend the way a real piano does. Jaden chose this fix.",
+            "Jaden: \"it sounds great\"; wants to leave the default on and always hear these piano notes when listening on the tablet, except 8-bit (which the tablet already does well). Real harpsichord and organ recordings (VCSL, CC0) were offered as an alternative; Jaden preferred the piano."
+          ],
+          "notes": [
+            "Source: Salamander Grand Piano V3 by Alexander Holm (Yamaha C5), Creative Commons Attribution 3.0. Licence checked (official repository and sfzinstruments listing). Files are the web-ready MP3 copy from the Tone.js examples (github.com/Tonejs/audio, \"salamander\"), unchanged; 2.0 MB in public/samples/piano with CREDITS.txt. All 30 checked as genuine MP3 audio.",
+            "Memory: decoded as mono, about 20–25 MB while the game runs.",
+            "Checked in a hidden browser: all 30 recordings load, no errors. NOT yet listened to: the loudness compared with the other sounds was set by matching peaks and may need a tweak once heard.",
+            "TO UNDO / CHANGE: TABLET_PIANO_VOICES in src/engine/audioSynth.ts lists the sounds that use the recordings on the tablet (shrink it to just 'piano' to restore the synthesised versions). For later, if wanted: VCSL (github.com/sgossner/VCSL, CC0, no credit needed) has real harpsichord (30 notes, 83 MB as WAV) and pipe organ (21 notes, 43 MB) recordings; they would need slimming (mono, lower rate, trimmed, organ looped) to about 10 MB."
+          ]
+        },
+        {
+          "heading": "Pedal repairs: real lifts, and long holds split at chord changes",
+          "what": [
+            "Real lifts: where a song file lifts and presses the pedal at the same instant (common in MIDI made from sheet music), the game now lifts at the new chord and presses again 0.1 s later, the way pianists change the pedal. Auto-pedal sends that real lift to the piano, so the sound actually clears.",
+            "Long holds: any hold longer than 2.5 s gets a pedal change wherever the bass (the left hand's lowest note) moves to a different note, at most once a second. A hold only stays long when the music sits on one chord.",
+            "Both repairs happen when a song is played; the song files are not changed."
+          ],
+          "why": [
+            "The other agent found that songs like Zombie, Gerudo Valley and Saria's Song write every pedal change as an instant lift-and-press, which never clears the sound on a real piano (the game showed them \"down 100%\"), and that the converter sometimes misses quick lifts and hears one long hold (15, 41, 58 s in Blue). Its fix in the files, a 12-second cap, cut holds at random points. Splitting at chord changes is what a pianist does, and doing it in the game covers every song, including future ones."
+          ],
+          "notes": [
+            "Measured on the 66 songs with pedal: songs whose pedal never really lifted 4 → 0 (Zombie and Gerudo Valley: 0 → about 30 real lifts a minute); songs with holds over 5 s 24 → 13; Blue's longest hold 12.0 s → 6.7 s. The pedal is down about as much overall (71% → 69%); it now actually changes.",
+            "For the song files: with these repairs, the 12-second cap the other agent applied to Blue (and any similar caps) is no longer needed; restoring the converter's original pedal lets the game split the holds at the real chord changes.",
+            "TO UNDO: in src/engine/pedal.ts set PEDAL_SETTINGS.realLifts = false and/or .splitLongHolds = false (.splitHoldsOver = 2.5 s sets which holds get split)."
+          ]
+        }
+      ]
+    },
+    {
       "version": "v19",
       "date": "2026-12-15",
       "status": "Built and checked on the PC (screens checked in a hidden browser; hand zones measured on the library). Not yet tried on the tablet or the piano.",

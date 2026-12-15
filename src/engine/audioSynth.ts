@@ -9,6 +9,39 @@ interface ActiveVoice {
 }
 
 const MAX_VOICES = 22;
+
+/**
+ * Recorded grand piano for the "Grand Piano" sound (v20): Salamander Grand Piano V3 by Alexander
+ * Holm (Yamaha C5), CC BY 3.0 (credit in public/samples/piano/CREDITS.txt and the Sound menu).
+ * One recording every three notes, A0 to C8 (30 MP3s, 2 MB); each note plays the nearest
+ * recording, pitched at most one semitone (about 6% faster or slower). Real recordings fade naturally, so dense chords blend
+ * instead of turning to mush (Jaden heard "Blue (Da Ba Dee)" on Expert as garbage with the synth).
+ * Until they load, the synthesised piano below plays.
+ */
+const PIANO_SAMPLE_NAMES: [string, number][] = (() => {
+  const out: [string, number][] = [['A0', 21]];
+  for (let oct = 1; oct <= 7; oct++) {
+    const c = 12 * (oct + 1);
+    out.push([`C${oct}`, c], [`Ds${oct}`, c + 3], [`Fs${oct}`, c + 6], [`A${oct}`, c + 9]);
+  }
+  out.push(['C8', 108]);
+  return out;
+})();
+/**
+ * Which sounds play the recorded grand piano on the tablet/PC (v20, Jaden: "always hear these piano
+ * notes ... except for 8bit"): the song-pack sounds. With a piano connected nothing changes: the piano
+ * plays the proper sound for each song. The 16 extra Sound-menu sounds keep their own tablet versions.
+ * TO UNDO: shrink this to just 'piano' (only Grand Piano uses the recordings).
+ */
+export const TABLET_PIANO_VOICES = new Set<InstrumentId>([
+  'piano',
+  'epiano',
+  'musicbox',
+  'harpsichord',
+  'organ',
+  'strings',
+]);
+const PIANO_SAMPLE_LEVEL = 1.3; // matches the synth piano's loudness (samples are normalised first)
 const MASTER_LEVEL = 0.55;
 
 /** Voices that build their own tone colour and skip the shared lowpass filter. */
@@ -63,6 +96,43 @@ export class PianoAudioSynth {
   private sustainDown = false;
   private currentVoice: InstrumentId = 'piano';
   private noiseBuffer: AudioBuffer | null = null;
+  private pianoSamples: { midi: number; buffer: AudioBuffer; gain: number }[] = [];
+  private pianoLoadStarted = false;
+
+  /** Load the recorded piano once (in the background; failures just keep the synth piano). */
+  private loadPianoSamples(ctx: AudioContext) {
+    if (this.pianoLoadStarted) return;
+    this.pianoLoadStarted = true;
+    for (const [name, midi] of PIANO_SAMPLE_NAMES) {
+      fetch(`${import.meta.env.BASE_URL}samples/piano/${name}.mp3`)
+        .then((r) => (r.ok ? r.arrayBuffer() : Promise.reject(new Error(r.statusText))))
+        .then((data) => ctx.decodeAudioData(data))
+        .then((decoded) => {
+          // Mono (half the memory) and normalised to the same peak
+          const mono = ctx.createBuffer(1, decoded.length, decoded.sampleRate);
+          const out = mono.getChannelData(0);
+          const chans = decoded.numberOfChannels;
+          let peak = 0;
+          for (let c = 0; c < chans; c++) {
+            const d = decoded.getChannelData(c);
+            for (let i = 0; i < d.length; i++) out[i] += d[i] / chans;
+          }
+          for (let i = 0; i < out.length; i++) peak = Math.max(peak, Math.abs(out[i]));
+          this.pianoSamples.push({ midi, buffer: mono, gain: peak > 0 ? 0.7 / peak : 1 });
+          this.pianoSamples.sort((a, b) => a.midi - b.midi);
+        })
+        .catch(() => undefined);
+    }
+  }
+
+  /** The recording nearest this note, if loaded. */
+  private nearestPianoSample(midi: number) {
+    let best: { midi: number; buffer: AudioBuffer; gain: number } | null = null;
+    for (const s of this.pianoSamples) {
+      if (!best || Math.abs(s.midi - midi) < Math.abs(best.midi - midi)) best = s;
+    }
+    return best && Math.abs(best.midi - midi) <= 3 ? best : null;
+  }
   private scatStep = 0;
   private volume = 1;
 
@@ -113,6 +183,7 @@ export class PianoAudioSynth {
       this.masterGain.gain.value = MASTER_LEVEL * this.volume;
       this.masterGain.connect(compressor);
       compressor.connect(this.ctx.destination);
+      this.loadPianoSamples(this.ctx);
     }
 
     if (this.ctx.state === 'suspended') {
@@ -308,9 +379,34 @@ export class PianoAudioSynth {
     };
 
     let releaseDefault = 0.2;
+    let autoReleaseLevel: number | undefined; // gain to fade from when a timed note ends (default below)
     let maxNaturalDur = 4.2;
 
-    if (voiceType === 'epiano') {
+    // On the tablet/PC, the song-pack sounds (except 8-bit) play the recorded grand piano (v20)
+    const sampledPiano = TABLET_PIANO_VOICES.has(voiceType) ? this.nearestPianoSample(midi) : null;
+    if (sampledPiano) {
+      // Recorded grand piano (Salamander): nearest recording (at most a semitone away), pitched; it fades on its own
+      const sample = sampledPiano;
+      const rate = Math.pow(2, (midi - sample.midi) / 12);
+      const src = ctx.createBufferSource();
+      src.buffer = sample.buffer;
+      src.playbackRate.setValueAtTime(rate, now);
+      src.connect(targetNode);
+      src.start(now);
+      oscs.push(src);
+      nodesToDisconnect.push(src);
+      if (filter) {
+        // softer notes sound a little darker, as on a real piano
+        filter.Q.value = 0.5;
+        filter.frequency.setValueAtTime(Math.min(18000, 1800 + vel * vel * 14000), now);
+      }
+      const level = baseAmp * sample.gain * PIANO_SAMPLE_LEVEL;
+      env.gain.setValueAtTime(0.0001, now);
+      env.gain.linearRampToValueAtTime(level, now + 0.003);
+      autoReleaseLevel = level;
+      releaseDefault = 0.28; // damper: about a quarter second
+      maxNaturalDur = sample.buffer.duration / rate;
+    } else if (voiceType === 'epiano') {
       addOsc('sine', 1, 0.72);
       addOsc('triangle', 2, 0.18 * vel);
       if (!isBacking) addOsc('sine', 4, 0.08 * vel);
@@ -627,7 +723,7 @@ export class PianoAudioSynth {
       releaseDefault = 0.08;
       maxNaturalDur = 0.65;
     } else {
-      // Default: Warm electric-grand piano
+      // Default: Warm electric-grand piano (synthesised; also the fallback while recordings load)
       addOsc('triangle', 1, 0.68);
       addOsc('sine', 2, 0.24 * vel);
       if (!isBacking) addOsc('sine', 3, 0.08 * vel);
@@ -701,7 +797,7 @@ export class PianoAudioSynth {
       const holdSec = Math.max(0.06, Math.min(autoReleaseSec, maxNaturalDur));
       const relStart = now + holdSec;
       const relEnd = relStart + releaseDefault;
-      env.gain.setValueAtTime(Math.max(0.0001, baseAmp * 0.45), relStart);
+      env.gain.setValueAtTime(Math.max(0.0001, autoReleaseLevel ?? baseAmp * 0.45), relStart);
       env.gain.exponentialRampToValueAtTime(0.0001, relEnd);
       for (const osc of oscs) {
         osc.stop(relEnd + 0.025);

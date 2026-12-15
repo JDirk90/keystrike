@@ -162,6 +162,9 @@ export const SoundModal: React.FC<SoundModalProps> = ({
               </div>
             </div>
           </div>
+          <div className="sound-credit">
+            Grand Piano recording: Salamander Grand Piano by Alexander Holm (CC BY 3.0)
+          </div>
         </div>
       </div>
     </div>

@@ -1,0 +1,10 @@
+Grand Piano sound (the tablet/PC's own piano, used when no piano is connected)
+
+Salamander Grand Piano V3 by Alexander Holm
+Recorded from a Yamaha C5 grand piano.
+Licensed under Creative Commons Attribution 3.0 Unported (CC BY 3.0):
+https://creativecommons.org/licenses/by/3.0/
+Original: https://github.com/sfzinstruments/SalamanderGrandPiano
+
+These 30 files (one every three notes, A0 to C8, 128 kbps MP3) are the web-ready copy used in
+the Tone.js examples (https://github.com/Tonejs/audio, folder "salamander"), unchanged.

@@ -60,7 +60,7 @@ v10, *why*, test results, and how to undo each rule. This file is the map; the c
 | `src/engine/pedal.ts` | Pedal by level: auto-pedal, Hard long presses, Expert full; glitch guards |
 | `src/engine/sections.ts` | Automatic practice sections (max 5) and end-of-song section grades |
 | `src/engine/instruments.ts` | Sounds and the piano's sound-switching numbers |
-| `src/engine/audioSynth.ts` | The tablet's own sound for every instrument |
+| `src/engine/audioSynth.ts` | The tablet's own sound for every instrument (Grand Piano = recorded samples in `public/samples/piano`, CC BY 3.0, credit must stay in the Sound menu) |
 | `src/engine/midiInput.ts` | MIDI in/out (Web MIDI, Web Bluetooth, native bridge), auto-pedal message |
 | `src/engine/wishlistPacks.ts` | Built-in packs, pack.txt settings, pack colours |
 | `src/storage/db.ts` | IndexedDB songs/profiles/scores, settings, one-time hand re-split on load |
@@ -71,9 +71,10 @@ v10, *why*, test results, and how to undo each rule. This file is the map; the c
 ## Switches (to reverse a rule, flip it here; nothing is stored by these rules)
 
 - `src/engine/handReach.ts`: `REACH_LIMITS.everyone` (12) / `.littleHands` (7); `RELEASE_RULES.pedal` / `.singleLine`.
-- `src/engine/pedal.ts`: `PEDAL_SETTINGS.autoPedal`, `.showPedal`, `.hardPlayerMinPress` (1.5 s), `.maxPress` (15 s).
+- `src/engine/pedal.ts`: `PEDAL_SETTINGS.autoPedal`, `.showPedal`, `.hardPlayerMinPress` (1.5 s), `.maxPress` (15 s), `.realLifts` (instant lift-and-press → real 0.1 s lift), `.splitLongHolds` / `.splitHoldsOver` (2.5 s; split at bass changes). Pedal problems in song files are repaired here at play time; don't cap or rewrite pedal in the files.
 - `src/engine/songParser.ts`: `AUTO_HANDS_VERSION` (bump to re-split guessed hands once on every tablet).
 - `NativeMidiPlugin.java`: `USE_STANDARD_BLE_FIRST` (false = old direct Bluetooth path).
+- `src/engine/audioSynth.ts`: `TABLET_PIANO_VOICES` (which sounds play the recorded piano on the tablet/PC; Jaden wants all song-pack sounds except 8-bit).
 
 ## How things were tested (work PC)
 
@@ -90,6 +91,6 @@ v10, *why*, test results, and how to undo each rule. This file is the map; the c
 - Friday on the piano (see change log v16–v19 notes): Bluetooth connect (stays connected past 10 s?
   trace says `std:` or `direct`?), new sounds switch correctly (Jazz Scat most at risk), auto-pedal
   (Easy/Medium), Hard pedal hand-offs, Little Hands with the kids, USB/Bluetooth hit offsets.
-- Songs imported before v17 need re-importing to get pedal data.
+- Songs imported before v17 need re-importing to get pedal data (otherwise no pedal shows on any level).
 - Ideas discussed but **not approved**: Speed Trainer, Duet, practice log, sheet music view, scoring the
   pedal. Rejected: a pedal lane, thinned pedal on Hard, one pedal section per song, octave-folding Little Hands.
