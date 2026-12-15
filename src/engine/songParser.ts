@@ -93,6 +93,59 @@ function cleanTitleFromFilename(fileName: string): string {
 }
 
 /**
+ * Removes isolated stray MIDI sync-click notes before/after huge (>= 8s) silent gaps
+ * (e.g. a stray marker note at 0.00s followed by 15s of silence in "This Is Halloween"),
+ * then shifts the first real note cleanly to t = 0.
+ */
+export function cleanSongBoundaries(inputNotes: NoteEvent[]): {
+  notes: NoteEvent[];
+  duration: number;
+} {
+  if (inputNotes.length === 0) return { notes: [], duration: 0 };
+
+  let notes = [...inputNotes].sort((a, b) => a.time - b.time || a.midi - b.midi);
+
+  // Strip 1–2 isolated leading click/marker notes separated from the real song by >= 8s of silence
+  if (notes.length >= 10) {
+    for (let k = 1; k <= 2; k++) {
+      const prevEnd = notes
+        .slice(0, k)
+        .reduce((acc, n) => Math.max(acc, n.time + n.duration), 0);
+      const nextStart = notes[k].time;
+      if (nextStart - prevEnd >= 8.0) {
+        notes = notes.slice(k);
+        break;
+      }
+    }
+  }
+
+  // Strip 1–2 isolated trailing click/marker notes separated from the ending by >= 8s of silence
+  if (notes.length >= 10) {
+    for (let k = 1; k <= 2; k++) {
+      const cutoff = notes.length - k;
+      const mainEnd = notes
+        .slice(0, cutoff)
+        .reduce((acc, n) => Math.max(acc, n.time + n.duration), 0);
+      const tailStart = notes[cutoff].time;
+      if (tailStart - mainEnd >= 8.0) {
+        notes = notes.slice(0, cutoff);
+        break;
+      }
+    }
+  }
+
+  // Shift so the first real note begins crisply at t = 0
+  const minTime = notes.reduce((acc, n) => Math.min(acc, n.time), Infinity);
+  const shift = Number.isFinite(minTime) && minTime > 0.25 ? minTime : 0;
+  if (shift > 0) {
+    notes = notes.map((n) => ({ ...n, time: Math.max(0, n.time - shift) }));
+  }
+
+  const duration = notes.reduce((acc, n) => Math.max(acc, n.time + n.duration), 0);
+  return { notes, duration };
+}
+
+/**
  * Parses a standard .mid / .midi file into a playable SongData object.
  */
 export async function parseMidiFile(file: File, folderHint?: string): Promise<SongData> {
@@ -227,15 +280,9 @@ export async function parseMidiFile(file: File, folderHint?: string): Promise<So
     deduped.push(n);
   }
 
-  const finalNotes = singleTrack ? assignHandsBySplit(deduped, 60) : deduped;
-  // Normalize start time so the song begins cleanly at t = 0
-  const minTime = finalNotes.reduce((acc, n) => Math.min(acc, n.time), Infinity);
-  const shift = Number.isFinite(minTime) && minTime > 0.25 ? minTime : 0;
-  for (const n of finalNotes) {
-    n.time = Math.max(0, n.time - shift);
-  }
-
-  const duration = finalNotes.reduce((acc, n) => Math.max(acc, n.time + n.duration), 0);
+  const cleaned = cleanSongBoundaries(singleTrack ? assignHandsBySplit(deduped, 60) : deduped);
+  const finalNotes = cleaned.notes;
+  const duration = cleaned.duration;
   // Prefer clean filename over MIDI header track name (MIDI headers often say "Piano" or "Track 1")
   const title = cleanTitleFromFilename(file.name) || midi.name?.trim() || 'Imported MIDI';
   const { pack, suggestedArtist } = detectSongPack(`${title} ${file.name}`, folderHint);

@@ -8,7 +8,7 @@ import type {
   SparkStyle,
 } from '../types';
 import { analyzeSongIntensity } from '../engine/difficultyEngine';
-import { assignHandsBySplit } from '../engine/songParser';
+import { assignHandsBySplit, cleanSongBoundaries } from '../engine/songParser';
 import { detectSongPack } from '../engine/wishlistPacks';
 
 const DB_NAME = 'keystrike-piano-db';
@@ -219,8 +219,13 @@ export async function loadImportedSongs(): Promise<SongData[]> {
       }
     }
 
+    // Auto-strip stray sync-click intro/outro markers & dead leading silence (e.g. This Is Halloween)
+    const cleaned = cleanSongBoundaries(notes);
+    notes = cleaned.notes;
+    const duration = cleaned.duration || s.duration;
+
     // Always recompute intensity with latest calibrated curve
-    const metrics = analyzeSongIntensity(notes, s.duration);
+    const metrics = analyzeSongIntensity(notes, duration);
     const detected = detectSongPack(s.title);
     // Auto-repair Nightmare Before Christmas tracks that were previously misfiled into Christmas
     const pack =
@@ -230,6 +235,7 @@ export async function loadImportedSongs(): Promise<SongData[]> {
     valid.push({
       ...s,
       notes,
+      duration,
       singleTrack,
       pack,
       intensityTier: metrics.tier,

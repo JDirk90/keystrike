@@ -47,7 +47,8 @@ export interface KeyRect {
 }
 
 /**
- * Computes the visible MIDI range [minMidi, maxMidi] so it always starts and ends on white keys.
+ * Computes the visible MIDI range [minMidi, maxMidi] tightly fitted to the song's
+ * actual playable notes (+ 1 white key of breathing room on each side).
  */
 export function computeKeyboardRange(
   notes: NoteEvent[],
@@ -64,17 +65,27 @@ export function computeKeyboardRange(
     if (n.midi > hi) hi = n.midi;
   }
 
-  // Pad cleanly by ~4 semitones on each side, minimum 37 keys (~3 octaves) for comfortable look
-  lo = Math.max(FULL_PIANO_MIN, lo - 4);
-  hi = Math.min(FULL_PIANO_MAX, hi + 4);
+  // Step down 1 white key on the left and up 1 white key on the right
+  if (isBlackKey(lo) && lo > FULL_PIANO_MIN) lo -= 1;
+  if (lo > FULL_PIANO_MIN) {
+    lo -= 1;
+    if (isBlackKey(lo) && lo > FULL_PIANO_MIN) lo -= 1;
+  }
 
-  while (hi - lo < 36) {
+  if (isBlackKey(hi) && hi < FULL_PIANO_MAX) hi += 1;
+  if (hi < FULL_PIANO_MAX) {
+    hi += 1;
+    if (isBlackKey(hi) && hi < FULL_PIANO_MAX) hi += 1;
+  }
+
+  // Keep tiny 5-note kids melodies at least ~1.5 octaves (20 semitones) so keys look proportional
+  while (hi - lo < 20) {
     if (lo > FULL_PIANO_MIN) lo = Math.max(FULL_PIANO_MIN, lo - 1);
-    if (hi < FULL_PIANO_MAX && hi - lo < 36) hi = Math.min(FULL_PIANO_MAX, hi + 1);
+    if (hi < FULL_PIANO_MAX && hi - lo < 20) hi = Math.min(FULL_PIANO_MAX, hi + 1);
     if (lo === FULL_PIANO_MIN && hi === FULL_PIANO_MAX) break;
   }
 
-  // Snap edges to white keys so the keyboard never starts/ends awkwardly on a floating black key
+  // Snap edges strictly to white keys so the keyboard never ends on a floating black key
   if (isBlackKey(lo) && lo > FULL_PIANO_MIN) lo -= 1;
   if (isBlackKey(hi) && hi < FULL_PIANO_MAX) hi += 1;
 

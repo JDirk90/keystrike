@@ -283,7 +283,7 @@ export const PianoHighway: React.FC<PianoHighwayProps> = React.memo(({
 
   const currentTimeRef = useRef<number>(-LEAD_IN_SECONDS);
   const noteStatesRef = useRef<Map<string, NoteState>>(new Map());
-  const activeKeysRef = useRef<Map<number, { velocity: number; pressedAt: number }>>(new Map());
+  const activeKeysRef = useRef<Map<number, { velocity: number; pressedAt: number; hand?: 'left' | 'right' }>>(new Map());
   const waitHitIdsRef = useRef<Set<string>>(new Set());
   const waitingMidisRef = useRef<Set<number>>(new Set());
   const isWaitingRef = useRef<boolean>(false);
@@ -317,7 +317,7 @@ export const PianoHighway: React.FC<PianoHighwayProps> = React.memo(({
   const activeHoldsRef = useRef<
     Map<string, { midi: number; endTime: number; nextTickTime: number }>
   >(new Map());
-  const demoLitKeysRef = useRef<Map<number, number>>(new Map()); // midi -> songTime when key turns off
+  const demoLitKeysRef = useRef<Map<number, { endTime: number; hand: 'left' | 'right' }>>(new Map());
 
   const statsRef = useRef<GameStats>({
     score: 0,
@@ -667,6 +667,8 @@ export const PianoHighway: React.FC<PianoHighwayProps> = React.memo(({
             st.status = 'hit';
             st.judgment = 'perfect';
             waitHitIdsRef.current.add(matchedNote.id);
+            const activeEntry = activeKeysRef.current.get(midi);
+            if (activeEntry) activeEntry.hand = matchedNote.hand;
             applyJudgment('perfect', midi);
           } else {
             // Subtle key feedback even if wrong key
@@ -703,6 +705,8 @@ export const PianoHighway: React.FC<PianoHighwayProps> = React.memo(({
           else if (bestRealDelta <= win.greatMs) judgment = 'great';
           st.status = 'hit';
           st.judgment = judgment;
+          const activeEntry = activeKeysRef.current.get(midi);
+          if (activeEntry) activeEntry.hand = bestNote.hand;
           applyJudgment(judgment, midi);
 
           // Register long notes (>= 0.55s) for Guitar Hero-style sustain/hold bonus ticks
@@ -930,10 +934,11 @@ export const PianoHighway: React.FC<PianoHighwayProps> = React.memo(({
                 } else {
                   audioSynth.noteOn(n.midi, n.velocity * 0.9, 'backing', durSec);
                 }
-                demoLitKeysRef.current.set(
-                  n.midi,
-                  Math.max(demoLitKeysRef.current.get(n.midi) ?? 0, n.time + n.duration)
-                );
+                const prevDemo = demoLitKeysRef.current.get(n.midi);
+                demoLitKeysRef.current.set(n.midi, {
+                  endTime: Math.max(prevDemo?.endTime ?? 0, n.time + n.duration),
+                  hand: n.hand,
+                });
               }
             }
           }
@@ -1289,10 +1294,21 @@ export const PianoHighway: React.FC<PianoHighwayProps> = React.memo(({
       // ---- 6. DRAW VIRTUAL PIANO KEYBOARD ----
       // Expire finished demo-lit keys
       if (curMode === 'listen') {
-        for (const [m, endT] of demoLitKeysRef.current.entries()) {
-          if (currentTimeRef.current >= endT) demoLitKeysRef.current.delete(m);
+        for (const [m, info] of demoLitKeysRef.current.entries()) {
+          if (currentTimeRef.current >= info.endTime) demoLitKeysRef.current.delete(m);
         }
       }
+
+      const defaultSplit = curSong?.splitPoint ?? 60;
+      const getLitHand = (midi: number): 'left' | 'right' | null => {
+        const playerKey = activeKeysRef.current.get(midi);
+        if (playerKey) return playerKey.hand ?? (midi >= defaultSplit ? 'right' : 'left');
+        if (curMode === 'listen') {
+          const demoKey = demoLitKeysRef.current.get(midi);
+          if (demoKey) return demoKey.hand;
+        }
+        return null;
+      };
 
       // White keys (reuse ONE shared gradient instead of allocating 52 per frame!)
       const whiteKeyGrad = ctx.createLinearGradient(0, strikeY, 0, strikeY + pianoH);
@@ -1308,16 +1324,15 @@ export const PianoHighway: React.FC<PianoHighwayProps> = React.memo(({
 
       for (const k of layout) {
         if (k.isBlack) continue;
-        const active =
-          activeKeysRef.current.has(k.midi) ||
-          (curMode === 'listen' && demoLitKeysRef.current.has(k.midi));
+        const litHand = getLitHand(k.midi);
+        const active = litHand !== null;
         const waiting = waitingMidisRef.current.has(k.midi);
         const rb = getRainbowPitch(k.midi);
 
         if (active) {
           ctx.fillStyle = useRainbow
             ? rb.fill
-            : k.midi >= 60
+            : litHand === 'right'
               ? colors.rightTop
               : colors.leftTop;
         } else if (waiting) {
@@ -1368,14 +1383,13 @@ export const PianoHighway: React.FC<PianoHighwayProps> = React.memo(({
 
       for (const k of layout) {
         if (!k.isBlack) continue;
-        const active =
-          activeKeysRef.current.has(k.midi) ||
-          (curMode === 'listen' && demoLitKeysRef.current.has(k.midi));
+        const litHand = getLitHand(k.midi);
+        const active = litHand !== null;
         const waiting = waitingMidisRef.current.has(k.midi);
         const rb = getRainbowPitch(k.midi);
 
         if (active) {
-          ctx.fillStyle = useRainbow ? rb.top : k.midi >= 60 ? colors.rightTop : colors.leftTop;
+          ctx.fillStyle = useRainbow ? rb.top : litHand === 'right' ? colors.rightTop : colors.leftTop;
         } else if (waiting) {
           ctx.fillStyle = waitPulseBlack;
         } else {
