@@ -1,5 +1,11 @@
 import type { InstrumentId, MidiDeviceSummary } from '../types';
 import { INSTRUMENTS } from './instruments';
+import {
+  isNativeAndroidMidi,
+  NativeMidi,
+  type NativeBleMidiCandidate,
+  type NativeConnectedMidiDevice,
+} from './nativeMidi';
 
 export type MidiEventCallback = (event: {
   type: 'noteon' | 'noteoff' | 'sustain';
@@ -83,6 +89,39 @@ export class MidiInputManager {
   private bleListenerAttachedTo: BleDevice | null = null;
   private bleLastLog = '';
   private outNoteTimers = new Map<string, number>();
+  private nativeDevices: NativeConnectedMidiDevice[] = [];
+  private nativeBridgeReady = false;
+
+  constructor() {
+    if (isNativeAndroidMidi()) {
+      this.initNativeBridge();
+    }
+  }
+
+  private initNativeBridge() {
+    if (this.nativeBridgeReady) return;
+    this.nativeBridgeReady = true;
+
+    NativeMidi.addListener('midiMessage', (ev) => {
+      this.handleRawMidiMessage(ev.status, ev.data1, ev.data2, ev.transport);
+    }).catch(() => undefined);
+
+    NativeMidi.addListener('devicesChanged', (ev) => {
+      this.nativeDevices = ev.devices || [];
+      this.notifyDevices();
+    }).catch(() => undefined);
+
+    NativeMidi.getConnectedDevices()
+      .then((res) => {
+        this.nativeDevices = res.devices || [];
+        this.notifyDevices();
+      })
+      .catch(() => undefined);
+  }
+
+  public isNativeAndroid(): boolean {
+    return isNativeAndroidMidi();
+  }
 
   public getBleLog(): string {
     return this.bleLastLog;
@@ -109,6 +148,14 @@ export class MidiInputManager {
   }
 
   public getDevices(): MidiDeviceSummary[] {
+    if (isNativeAndroidMidi()) {
+      return this.nativeDevices.map((d) => ({
+        id: d.id,
+        name: d.name,
+        transport: d.transport,
+        connected: d.connected,
+      }));
+    }
     const list = Array.from(this.usbDevices.values());
     if (this.bleSummary) list.push(this.bleSummary);
     return list;
@@ -144,6 +191,26 @@ export class MidiInputManager {
    * Connects to USB MIDI via Web MIDI API (works natively in Chrome on Android, Windows, macOS).
    */
   public async connectUsbMidi(): Promise<{ ok: boolean; message: string }> {
+    if (isNativeAndroidMidi()) {
+      try {
+        const res = await NativeMidi.connectUsbMidi();
+        this.nativeDevices = res.devices || [];
+        this.notifyDevices();
+        const usbCount = this.nativeDevices.filter((d) => d.transport === 'usb').length;
+        return usbCount > 0
+          ? { ok: true, message: `Connected to ${usbCount} USB MIDI device${usbCount > 1 ? 's' : ''}.` }
+          : {
+              ok: true,
+              message: 'USB MIDI ready — plug your Roland into the USB Computer port and press a key.',
+            };
+      } catch (err) {
+        return {
+          ok: false,
+          message: err instanceof Error ? err.message : 'USB MIDI check failed.',
+        };
+      }
+    }
+
     if (!this.isWebMidiSupported()) {
       return {
         ok: false,
@@ -456,7 +523,58 @@ export class MidiInputManager {
     }
   }
 
+  /**
+   * Native Android APK: scans for nearby BLE MIDI pianos via Android's BluetoothLeScanner.
+   */
+  public async scanNativeBluetoothMidi(): Promise<{
+    ok: boolean;
+    devices: NativeBleMidiCandidate[];
+    message?: string;
+  }> {
+    try {
+      const res = await NativeMidi.scanBluetoothMidi();
+      const list = res.devices || [];
+      return { ok: true, devices: list };
+    } catch (err) {
+      return {
+        ok: false,
+        devices: [],
+        message: err instanceof Error ? err.message : 'Bluetooth scan failed.',
+      };
+    }
+  }
+
+  /**
+   * Native Android APK: connects via Android's official MidiManager.openBluetoothDevice().
+   */
+  public async connectNativeBluetoothMidi(
+    address: string,
+    name?: string
+  ): Promise<{ ok: boolean; message: string }> {
+    try {
+      const res = await NativeMidi.connectBluetoothMidi({ address, name });
+      const devRes = await NativeMidi.getConnectedDevices();
+      this.nativeDevices = devRes.devices || [];
+      this.notifyDevices();
+      return {
+        ok: true,
+        message: `Connected wirelessly to ${res.name || name || 'Roland Bluetooth MIDI'}!`,
+      };
+    } catch (err) {
+      return {
+        ok: false,
+        message: err instanceof Error ? err.message : 'Could not open Bluetooth MIDI.',
+      };
+    }
+  }
+
   public disconnectBluetoothMidi() {
+    if (isNativeAndroidMidi()) {
+      NativeMidi.disconnectBluetoothMidi().catch(() => undefined);
+      this.nativeDevices = this.nativeDevices.filter((d) => d.transport !== 'bluetooth');
+      this.notifyDevices();
+      return;
+    }
     this.bleUserDisconnected = true;
     this.blePendingPair = false;
     if (this.bleDevice?.gatt?.connected) {
@@ -487,6 +605,16 @@ export class MidiInputManager {
     const ccLsb = [0xb0 | ch, 32, lsb];
     const prog = [0xc0 | ch, pc];
     let targets = 0;
+
+    // 0. Native Android APK: send directly via Android MidiManager (works cleanly over BOTH Bluetooth & USB!)
+    if (isNativeAndroidMidi()) {
+      try {
+        const res = await NativeMidi.sendMidi({ bytes: [...ccMsb, ...ccLsb, ...prog], transport: 'all' });
+        return { sent: Boolean(res.sent), targets: res.targets || 0 };
+      } catch {
+        return { sent: false, targets: 0 };
+      }
+    }
 
     // 1. Send to all connected USB MIDI outputs
     if (this.midiAccess) {
@@ -532,9 +660,13 @@ export class MidiInputManager {
   }
 
   /**
-   * True when a hardware piano / MIDI device with an output port is connected over USB / System MIDI.
+   * True when a hardware piano / MIDI device with an output port is connected
+   * (native Android Bluetooth/USB MIDI or browser USB Web MIDI).
    */
   public hasUsbMidiOutput(): boolean {
+    if (isNativeAndroidMidi()) {
+      return this.nativeDevices.some((d) => d.connected && d.hasOutput !== false);
+    }
     if (!this.midiAccess) return false;
     let found = false;
     this.midiAccess.outputs.forEach((output) => {
@@ -545,7 +677,7 @@ export class MidiInputManager {
 
   /**
    * Plays a Listen / Backing note directly on the connected Roland NUVOLA-GX / FP-30X
-   * SuperNATURAL speakers over USB MIDI, with tracked Note Off so pause/seek never sticks.
+   * SuperNATURAL speakers over native Android MIDI or USB MIDI, with tracked Note Off.
    */
   public playOutputNote(
     midi: number,
@@ -553,11 +685,30 @@ export class MidiInputManager {
     durationSec: number,
     channel1Based = 4
   ): boolean {
-    if (!this.midiAccess) return false;
     const ch = Math.max(0, Math.min(15, Math.round(channel1Based) - 1));
     const note = Math.max(0, Math.min(127, Math.round(midi)));
     const vel = Math.max(12, Math.min(127, Math.round(velocity01 * 127)));
     const key = `${ch}:${note}`;
+
+    if (isNativeAndroidMidi()) {
+      if (!this.hasUsbMidiOutput()) return false;
+      const prevTimer = this.outNoteTimers.get(key);
+      if (prevTimer !== undefined) {
+        window.clearTimeout(prevTimer);
+        this.outNoteTimers.delete(key);
+        NativeMidi.sendMidi({ bytes: [0x80 | ch, note, 0], transport: 'all' }).catch(() => undefined);
+      }
+      NativeMidi.sendMidi({ bytes: [0x90 | ch, note, vel], transport: 'all' }).catch(() => undefined);
+      const durMs = Math.max(55, Math.min(8000, Math.round(durationSec * 1000)));
+      const timer = window.setTimeout(() => {
+        this.outNoteTimers.delete(key);
+        NativeMidi.sendMidi({ bytes: [0x80 | ch, note, 0], transport: 'all' }).catch(() => undefined);
+      }, durMs);
+      this.outNoteTimers.set(key, timer);
+      return true;
+    }
+
+    if (!this.midiAccess) return false;
 
     const prevTimer = this.outNoteTimers.get(key);
     if (prevTimer !== undefined) {
@@ -611,6 +762,18 @@ export class MidiInputManager {
    * Immediately silences all scheduled outgoing USB MIDI notes (on pause, seek, exit, or restart).
    */
   public stopAllOutputNotes() {
+    if (isNativeAndroidMidi()) {
+      for (const timer of this.outNoteTimers.values()) {
+        window.clearTimeout(timer);
+      }
+      this.outNoteTimers.clear();
+      NativeMidi.sendMidi({
+        bytes: [0xb3, 123, 0, 0xb0, 123, 0],
+        transport: 'all',
+      }).catch(() => undefined);
+      return;
+    }
+
     for (const [key, timer] of this.outNoteTimers.entries()) {
       window.clearTimeout(timer);
       if (this.midiAccess) {

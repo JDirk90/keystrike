@@ -12,3 +12,9 @@ Converted Songs.zip
 Piano Cover Audio/
 Spare Piano MIDIs/
 _title-backup-*/
+*.apk
+android/.gradle/
+android/build/
+android/app/build/
+android/local.properties
+android/app/src/main/assets/public/

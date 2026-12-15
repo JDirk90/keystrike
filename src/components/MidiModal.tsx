@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import { Bluetooth, CheckCircle2, Piano, Usb, X, AlertCircle } from 'lucide-react';
 import type { AppSettings, InstrumentId, MidiDeviceSummary } from '../types';
 import { midiInput } from '../engine/midiInput';
+import type { NativeBleMidiCandidate } from '../engine/nativeMidi';
 import { audioSynth } from '../engine/audioSynth';
 import { INSTRUMENTS } from '../engine/instruments';
 
@@ -23,6 +24,8 @@ export const MidiModal: React.FC<MidiModalProps> = ({
   const [statusMsg, setStatusMsg] = useState<{ ok: boolean; text: string } | null>(null);
   const [busy, setBusy] = useState<'usb' | 'ble' | null>(null);
   const [pendingPair, setPendingPair] = useState<boolean>(() => midiInput.hasPendingBlePairing());
+  const [nativeCandidates, setNativeCandidates] = useState<NativeBleMidiCandidate[]>([]);
+  const isNative = midiInput.isNativeAndroid();
 
   const handleUsb = async () => {
     setBusy('usb');
@@ -31,8 +34,47 @@ export const MidiModal: React.FC<MidiModalProps> = ({
     setBusy(null);
   };
 
+  const handlePickNativeBle = async (cand: NativeBleMidiCandidate) => {
+    setBusy('ble');
+    setStatusMsg({ ok: true, text: `Connecting to ${cand.name} via Android MIDI…` });
+    const res = await midiInput.connectNativeBluetoothMidi(cand.address, cand.name);
+    setStatusMsg({ ok: res.ok, text: res.message });
+    if (res.ok) setNativeCandidates([]);
+    setBusy(null);
+  };
+
   const handleBle = async () => {
     setBusy('ble');
+    if (isNative) {
+      setNativeCandidates([]);
+      setStatusMsg({ ok: true, text: 'Scanning for Bluetooth MIDI pianos (3s)…' });
+      const scan = await midiInput.scanNativeBluetoothMidi();
+      if (!scan.ok) {
+        setStatusMsg({ ok: false, text: scan.message || 'Bluetooth scan failed.' });
+        setBusy(null);
+        return;
+      }
+      if (scan.devices.length === 0) {
+        setStatusMsg({
+          ok: false,
+          text: 'No Bluetooth MIDI pianos found. Make sure your Roland is turned on and nearby.',
+        });
+        setBusy(null);
+        return;
+      }
+      if (scan.devices.length === 1) {
+        await handlePickNativeBle(scan.devices[0]);
+        return;
+      }
+      setNativeCandidates(scan.devices);
+      setStatusMsg({
+        ok: true,
+        text: `Found ${scan.devices.length} Bluetooth MIDI devices — tap your Roland below:`,
+      });
+      setBusy(null);
+      return;
+    }
+
     const res = await midiInput.connectBluetoothMidi();
     setPendingPair(Boolean(res.needsPairConfirm));
     setStatusMsg({ ok: res.ok, text: res.message });
@@ -79,7 +121,9 @@ export const MidiModal: React.FC<MidiModalProps> = ({
           <div className="modal-title-row">
             <Piano size={20} />
             <h2>MIDI Setup</h2>
-            <span style={{ fontSize: 11, opacity: 0.55, marginLeft: 4 }}>v10</span>
+            <span style={{ fontSize: 11, opacity: 0.55, marginLeft: 4 }}>
+              {isNative ? 'Android APK' : 'v10'}
+            </span>
           </div>
           <button className="icon-btn" onClick={onClose} aria-label="Close">
             <X size={18} />
@@ -132,6 +176,23 @@ export const MidiModal: React.FC<MidiModalProps> = ({
             <div className={`status-banner ${statusMsg.ok ? 'ok' : 'warn'}`}>
               {statusMsg.ok ? <CheckCircle2 size={16} /> : <AlertCircle size={16} />}
               <span>{statusMsg.text}</span>
+            </div>
+          )}
+
+          {nativeCandidates.length > 0 && (
+            <div className="device-chip-list" style={{ marginTop: 8, flexWrap: 'wrap', gap: 8 }}>
+              {nativeCandidates.map((cand) => (
+                <button
+                  key={cand.address}
+                  className="tone-test-btn"
+                  disabled={busy !== null}
+                  onClick={() => handlePickNativeBle(cand)}
+                  style={{ display: 'inline-flex', alignItems: 'center', gap: 6, padding: '8px 14px' }}
+                >
+                  <Bluetooth size={14} />
+                  <span>{cand.name}</span>
+                </button>
+              ))}
             </div>
           )}
 
@@ -197,7 +258,11 @@ export const MidiModal: React.FC<MidiModalProps> = ({
             <label className="toggle-row">
               <div>
                 <div className="toggle-title">Piano Speakers (Listen &amp; Backing)</div>
-                <div className="toggle-sub">Plays demo &amp; backing out of Roland over USB</div>
+                <div className="toggle-sub">
+                  {isNative
+                    ? 'Plays demo & backing out of Roland speakers'
+                    : 'Plays demo & backing out of Roland over USB'}
+                </div>
               </div>
               <input
                 type="checkbox"
