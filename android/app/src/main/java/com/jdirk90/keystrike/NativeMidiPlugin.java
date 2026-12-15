@@ -4,13 +4,22 @@ import android.Manifest;
 import android.annotation.SuppressLint;
 import android.bluetooth.BluetoothAdapter;
 import android.bluetooth.BluetoothDevice;
+import android.bluetooth.BluetoothGatt;
+import android.bluetooth.BluetoothGattCallback;
+import android.bluetooth.BluetoothGattCharacteristic;
+import android.bluetooth.BluetoothGattDescriptor;
+import android.bluetooth.BluetoothGattService;
 import android.bluetooth.BluetoothManager;
+import android.bluetooth.BluetoothProfile;
 import android.bluetooth.le.BluetoothLeScanner;
 import android.bluetooth.le.ScanCallback;
 import android.bluetooth.le.ScanFilter;
 import android.bluetooth.le.ScanResult;
 import android.bluetooth.le.ScanSettings;
+import android.content.BroadcastReceiver;
 import android.content.Context;
+import android.content.Intent;
+import android.content.IntentFilter;
 import android.media.midi.MidiDevice;
 import android.media.midi.MidiDeviceInfo;
 import android.media.midi.MidiInputPort;
@@ -40,13 +49,17 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicBoolean;
 
 /**
- * Native Android MIDI bridge using android.media.midi.MidiManager.
- * Uses Android's official MidiManager.openBluetoothDevice() (the exact API used by
- * Roland's own Android app) plus native USB MIDI input/output.
+ * Native Android MIDI bridge:
+ * - Bluetooth MIDI: direct Android BluetoothGatt with BluetoothDevice.TRANSPORT_LE
+ *   (avoids AOSP BluetoothMidiService's 5-second drop on dual-mode Roland pianos,
+ *   handles Android 13-15 API 33+ GATT callbacks, waits cleanly for OS bonding,
+ *   and negotiates CONNECTION_PRIORITY_HIGH for low-latency playing).
+ * - USB MIDI: native android.media.midi.MidiManager for plug-and-play USB cables.
  */
 @CapacitorPlugin(
     name = "NativeMidi",
@@ -67,25 +80,29 @@ import java.util.concurrent.atomic.AtomicBoolean;
     }
 )
 public class NativeMidiPlugin extends Plugin {
-    private static final String BLE_MIDI_SERVICE_UUID = "03b80e5a-ede8-4b33-a751-6ce34ec4c700";
+    private static final UUID BLE_MIDI_SERVICE_UUID =
+        UUID.fromString("03b80e5a-ede8-4b33-a751-6ce34ec4c700");
+    private static final UUID BLE_MIDI_CHAR_UUID =
+        UUID.fromString("7772e5db-3868-4112-a1a9-f2669d106bf3");
+    private static final UUID CCCD_UUID =
+        UUID.fromString("00002902-0000-1000-8000-00805f9b34fb");
 
     private MidiManager midiManager;
     private BluetoothManager bluetoothManager;
     private final Handler mainHandler = new Handler(Looper.getMainLooper());
 
-    private static class OpenMidiHandle {
+    // ---- Native USB MIDI handles (via MidiManager) ----
+    private static class OpenUsbHandle {
         final String id;
         final String name;
-        final String transport; // "bluetooth" | "usb"
         final int infoId;
         final MidiDevice device;
         final List<MidiOutputPort> outputPorts = new ArrayList<>();
         MidiInputPort inputPort;
 
-        OpenMidiHandle(String id, String name, String transport, int infoId, MidiDevice device) {
+        OpenUsbHandle(String id, String name, int infoId, MidiDevice device) {
             this.id = id;
             this.name = name;
-            this.transport = transport;
             this.infoId = infoId;
             this.device = device;
         }
@@ -103,9 +120,24 @@ public class NativeMidiPlugin extends Plugin {
         }
     }
 
-    private final Map<String, OpenMidiHandle> openHandles = new ConcurrentHashMap<>();
-    private MidiManager.DeviceCallback deviceCallback;
+    private final Map<String, OpenUsbHandle> usbHandles = new ConcurrentHashMap<>();
+    private MidiManager.DeviceCallback usbDeviceCallback;
+
+    // ---- Direct BLE-MIDI GATT state (TRANSPORT_LE) ----
     private ScanCallback activeScanCallback;
+    private BluetoothGatt bleGatt;
+    private BluetoothDevice bleDevice;
+    private BluetoothGattCharacteristic bleMidiChar;
+    private String bleHandleId;
+    private String bleName;
+    private volatile boolean bleLive = false;
+    private volatile boolean bleWaitingForBond = false;
+    private volatile boolean bleUserDisconnected = false;
+    private PluginCall pendingBleConnectCall;
+    private Runnable pendingBleTimeout;
+    private int bleConnectAttempt = 0;
+    private int bleRunningStatus = 0;
+    private BroadcastReceiver bondReceiver;
 
     @Override
     public void load() {
@@ -114,21 +146,21 @@ public class NativeMidiPlugin extends Plugin {
         bluetoothManager = (BluetoothManager) ctx.getSystemService(Context.BLUETOOTH_SERVICE);
 
         if (midiManager != null) {
-            deviceCallback = new MidiManager.DeviceCallback() {
+            usbDeviceCallback = new MidiManager.DeviceCallback() {
                 @Override
                 public void onDeviceAdded(MidiDeviceInfo device) {
                     if (device.getType() == MidiDeviceInfo.TYPE_USB) {
-                        openNonBluetoothDevice(device, null);
+                        openUsbDevice(device, null);
                     }
                 }
 
                 @Override
                 public void onDeviceRemoved(MidiDeviceInfo device) {
                     boolean removed = false;
-                    for (Map.Entry<String, OpenMidiHandle> entry : openHandles.entrySet()) {
+                    for (Map.Entry<String, OpenUsbHandle> entry : usbHandles.entrySet()) {
                         if (entry.getValue().infoId == device.getId()) {
                             entry.getValue().closeQuietly();
-                            openHandles.remove(entry.getKey());
+                            usbHandles.remove(entry.getKey());
                             removed = true;
                         }
                     }
@@ -137,22 +169,63 @@ public class NativeMidiPlugin extends Plugin {
                     }
                 }
             };
-            midiManager.registerDeviceCallback(deviceCallback, mainHandler);
+            midiManager.registerDeviceCallback(usbDeviceCallback, mainHandler);
+        }
+
+        registerBondReceiver();
+    }
+
+    @SuppressLint("MissingPermission")
+    private void registerBondReceiver() {
+        if (bondReceiver != null) return;
+        bondReceiver = new BroadcastReceiver() {
+            @Override
+            public void onReceive(Context context, Intent intent) {
+                if (!BluetoothDevice.ACTION_BOND_STATE_CHANGED.equals(intent.getAction())) return;
+                BluetoothDevice dev = intent.getParcelableExtra(BluetoothDevice.EXTRA_DEVICE);
+                if (dev == null || bleDevice == null) return;
+                if (!dev.getAddress().equalsIgnoreCase(bleDevice.getAddress())) return;
+
+                int state = intent.getIntExtra(BluetoothDevice.EXTRA_BOND_STATE, BluetoothDevice.ERROR);
+                if (state == BluetoothDevice.BOND_BONDED && bleWaitingForBond) {
+                    bleWaitingForBond = false;
+                    // Bonding just completed! Wait 350ms for encryption to settle, then enable notifications.
+                    mainHandler.postDelayed(() -> {
+                        if (bleGatt != null && bleMidiChar != null && !bleLive) {
+                            enableBleMidiNotifications(bleGatt, bleMidiChar);
+                        } else if (bleDevice != null && !bleLive) {
+                            startGattConnect(bleDevice);
+                        }
+                    }, 350);
+                } else if (state == BluetoothDevice.BOND_NONE && bleWaitingForBond) {
+                    bleWaitingForBond = false;
+                    failPendingBleCall("Android Bluetooth pairing was cancelled or rejected.");
+                }
+            }
+        };
+        IntentFilter filter = new IntentFilter(BluetoothDevice.ACTION_BOND_STATE_CHANGED);
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            getContext().registerReceiver(bondReceiver, filter, Context.RECEIVER_EXPORTED);
+        } else {
+            getContext().registerReceiver(bondReceiver, filter);
         }
     }
 
     @Override
     protected void handleOnDestroy() {
-        if (midiManager != null && deviceCallback != null) {
-            try {
-                midiManager.unregisterDeviceCallback(deviceCallback);
-            } catch (Exception ignored) {}
+        if (midiManager != null && usbDeviceCallback != null) {
+            try { midiManager.unregisterDeviceCallback(usbDeviceCallback); } catch (Exception ignored) {}
+        }
+        if (bondReceiver != null) {
+            try { getContext().unregisterReceiver(bondReceiver); } catch (Exception ignored) {}
+            bondReceiver = null;
         }
         stopActiveScan();
-        for (OpenMidiHandle handle : openHandles.values()) {
+        closeBleGattQuietly();
+        for (OpenUsbHandle handle : usbHandles.values()) {
             handle.closeQuietly();
         }
-        openHandles.clear();
+        usbHandles.clear();
     }
 
     private boolean hasBlePermissions() {
@@ -169,6 +242,8 @@ public class NativeMidiPlugin extends Plugin {
             requestPermissionForAlias("location", call, callbackName);
         }
     }
+
+    // ---- BLE MIDI SCANNING ----
 
     @PluginMethod
     public void scanBluetoothMidi(PluginCall call) {
@@ -206,14 +281,16 @@ public class NativeMidiPlugin extends Plugin {
 
         final Map<String, JSObject> found = new LinkedHashMap<>();
 
-        // Also inspect already-bonded BLE MIDI devices in case the piano isn't advertising right now
+        // Include already-bonded BLE MIDI devices (excluding Classic Bluetooth Audio entries!)
         try {
             Set<BluetoothDevice> bonded = adapter.getBondedDevices();
             if (bonded != null) {
                 for (BluetoothDevice d : bonded) {
+                    if (d.getType() == BluetoothDevice.DEVICE_TYPE_CLASSIC) continue;
                     String name = d.getName();
                     if (name != null) {
                         String upper = name.toUpperCase();
+                        if (upper.contains("AUDIO")) continue;
                         if (upper.contains("MIDI") || upper.contains("NUVOLA") || upper.contains("ROLAND")) {
                             JSObject obj = new JSObject();
                             obj.put("address", d.getAddress());
@@ -228,7 +305,7 @@ public class NativeMidiPlugin extends Plugin {
         } catch (Exception ignored) {}
 
         ScanFilter filter = new ScanFilter.Builder()
-            .setServiceUuid(ParcelUuid.fromString(BLE_MIDI_SERVICE_UUID))
+            .setServiceUuid(new ParcelUuid(BLE_MIDI_SERVICE_UUID))
             .build();
         ScanSettings settings = new ScanSettings.Builder()
             .setScanMode(ScanSettings.SCAN_MODE_LOW_LATENCY)
@@ -278,13 +355,12 @@ public class NativeMidiPlugin extends Plugin {
             return;
         }
 
-        // Scan for 3.2 seconds to reliably catch Roland BLE MIDI advertisements
         mainHandler.postDelayed(() -> {
             if (finished.compareAndSet(false, true)) {
                 stopActiveScan();
                 resolveFoundDevices(call, found);
             }
-        }, 3200);
+        }, 3000);
     }
 
     private void resolveFoundDevices(PluginCall call, Map<String, JSObject> found) {
@@ -304,14 +380,14 @@ public class NativeMidiPlugin extends Plugin {
             if (adapter != null && adapter.isEnabled()) {
                 BluetoothLeScanner scanner = adapter.getBluetoothLeScanner();
                 if (scanner != null) {
-                    try {
-                        scanner.stopScan(activeScanCallback);
-                    } catch (Exception ignored) {}
+                    try { scanner.stopScan(activeScanCallback); } catch (Exception ignored) {}
                 }
             }
             activeScanCallback = null;
         }
     }
+
+    // ---- DIRECT BLE MIDI CONNECTION (TRANSPORT_LE) ----
 
     @PluginMethod
     public void connectBluetoothMidi(PluginCall call) {
@@ -333,10 +409,6 @@ public class NativeMidiPlugin extends Plugin {
 
     @SuppressLint("MissingPermission")
     private void performConnectBluetooth(PluginCall call) {
-        if (midiManager == null) {
-            call.reject("Android MIDI service is not available on this device.");
-            return;
-        }
         String address = call.getString("address");
         String requestedName = call.getString("name");
         if (address == null || address.isEmpty()) {
@@ -351,71 +423,427 @@ public class NativeMidiPlugin extends Plugin {
         }
 
         stopActiveScan();
+        closeBleGattQuietly();
 
-        // Close any existing BLE handle before opening a new one
-        closeHandlesByTransport("bluetooth");
-
-        final BluetoothDevice btDevice;
+        final BluetoothDevice dev;
         try {
-            btDevice = adapter.getRemoteDevice(address);
+            dev = adapter.getRemoteDevice(address);
         } catch (IllegalArgumentException e) {
             call.reject("Invalid Bluetooth address.");
             return;
         }
 
-        final String fallbackName =
+        bleUserDisconnected = false;
+        bleWaitingForBond = false;
+        bleDevice = dev;
+        bleHandleId = "ble:" + address;
+        bleName =
             (requestedName != null && !requestedName.isEmpty())
                 ? requestedName
-                : (btDevice.getName() != null ? btDevice.getName() : "Roland Bluetooth MIDI");
+                : (dev.getName() != null ? dev.getName() : "Roland Bluetooth MIDI");
+        bleConnectAttempt = 1;
+        bleRunningStatus = 0;
+        pendingBleConnectCall = call;
 
-        final AtomicBoolean settled = new AtomicBoolean(false);
+        // 15-second timeout (gives user time to tap Pair if Android prompts)
+        pendingBleTimeout = () -> failPendingBleCall(
+            "Timed out connecting to " + bleName + " (GATT handshake did not finish)."
+        );
+        mainHandler.postDelayed(pendingBleTimeout, 15000);
 
-        // Safety timeout so UI never hangs if piano goes out of range
-        Runnable timeoutTask = () -> {
-            if (settled.compareAndSet(false, true)) {
-                call.reject("Timed out connecting to " + fallbackName + ". Make sure the piano is on and nearby.");
+        // Give the BLE scanner 300ms to fully stop before initiating GATT connect
+        mainHandler.postDelayed(() -> startGattConnect(dev), 300);
+    }
+
+    @SuppressLint("MissingPermission")
+    private void startGattConnect(BluetoothDevice dev) {
+        if (bleUserDisconnected || dev == null) return;
+        if (bleGatt != null) {
+            try { bleGatt.close(); } catch (Exception ignored) {}
+            bleGatt = null;
+        }
+        // CRITICAL: Explicitly pass BluetoothDevice.TRANSPORT_LE so dual-mode Roland pianos
+        // (which also advertise Classic Bluetooth Audio) never route over BR/EDR!
+        bleGatt = dev.connectGatt(getContext(), false, gattCallback, BluetoothDevice.TRANSPORT_LE);
+        if (bleGatt == null) {
+            failPendingBleCall("Android connectGatt returned null.");
+        }
+    }
+
+    private final BluetoothGattCallback gattCallback = new BluetoothGattCallback() {
+        @SuppressLint("MissingPermission")
+        @Override
+        public void onConnectionStateChange(BluetoothGatt gatt, int status, int newState) {
+            if (gatt != bleGatt) return;
+
+            if (newState == BluetoothProfile.STATE_CONNECTED && status == BluetoothGatt.GATT_SUCCESS) {
+                // Brief settle before service discovery (prevents Android 14/15 Error 133 races)
+                mainHandler.postDelayed(() -> {
+                    if (bleGatt == gatt && !bleUserDisconnected) {
+                        boolean ok = gatt.discoverServices();
+                        if (!ok) {
+                            failPendingBleCall("[discoverServices] failed to start.");
+                        }
+                    }
+                }, 350);
+                return;
             }
-        };
-        mainHandler.postDelayed(timeoutTask, 12000);
 
-        midiManager.openBluetoothDevice(btDevice, midiDevice -> {
-            mainHandler.removeCallbacks(timeoutTask);
-            if (!settled.compareAndSet(false, true)) {
-                if (midiDevice != null) {
-                    try { midiDevice.close(); } catch (IOException ignored) {}
+            if (newState == BluetoothProfile.STATE_DISCONNECTED) {
+                boolean wasLive = bleLive;
+                bleLive = false;
+                bleMidiChar = null;
+                try { gatt.close(); } catch (Exception ignored) {}
+                if (bleGatt == gatt) bleGatt = null;
+
+                // If Android dropped transiently with status 133 during initial connect, retry once cleanly
+                if (!wasLive && !bleUserDisconnected && !bleWaitingForBond
+                    && pendingBleConnectCall != null && bleConnectAttempt < 2) {
+                    bleConnectAttempt++;
+                    mainHandler.postDelayed(() -> {
+                        if (bleDevice != null && !bleUserDisconnected) {
+                            startGattConnect(bleDevice);
+                        }
+                    }, 900);
+                    return;
                 }
-                return;
+
+                if (bleWaitingForBond) {
+                    // Android sometimes disconnects unencrypted link while user taps Pair;
+                    // bondReceiver will reconnect once BOND_BONDED fires.
+                    return;
+                }
+
+                if (pendingBleConnectCall != null) {
+                    failPendingBleCall(
+                        "BLE disconnected during setup (status=" + status + ")."
+                    );
+                } else if (wasLive && !bleUserDisconnected) {
+                    emitDevicesChanged();
+                    emitBleStatus("BLE MIDI dropped (status=" + status + ") — reconnecting…");
+                    // Attempt one clean automatic reconnect after 1.5s
+                    mainHandler.postDelayed(() -> {
+                        if (!bleUserDisconnected && !bleLive && bleDevice != null) {
+                            bleConnectAttempt = 1;
+                            startGattConnect(bleDevice);
+                        }
+                    }, 1500);
+                } else {
+                    emitDevicesChanged();
+                }
             }
-            if (midiDevice == null) {
-                call.reject("Android could not open Bluetooth MIDI on " + fallbackName + ".");
+        }
+
+        @SuppressLint("MissingPermission")
+        @Override
+        public void onServicesDiscovered(BluetoothGatt gatt, int status) {
+            if (gatt != bleGatt) return;
+            if (status != BluetoothGatt.GATT_SUCCESS) {
+                failPendingBleCall("[services] discovery failed (status=" + status + ").");
                 return;
             }
 
-            MidiDeviceInfo info = midiDevice.getInfo();
-            String label = extractDeviceName(info, fallbackName);
-            String handleId = "ble:" + address;
+            BluetoothGattService svc = gatt.getService(BLE_MIDI_SERVICE_UUID);
+            if (svc == null) {
+                failPendingBleCall("[services] MIDI service not found on " + bleName + ".");
+                return;
+            }
 
-            OpenMidiHandle handle = attachMidiPorts(handleId, label, "bluetooth", info, midiDevice);
-            openHandles.put(handleId, handle);
+            BluetoothGattCharacteristic ch = svc.getCharacteristic(BLE_MIDI_CHAR_UUID);
+            if (ch == null) {
+                failPendingBleCall("[char] MIDI I/O characteristic not found.");
+                return;
+            }
+
+            bleMidiChar = ch;
+
+            // BLE-MIDI 1.0 spec: issue an initial readCharacteristic() before enabling CCCD
+            // notifications so Roland negotiates encryption / opens the BLE-MIDI session cleanly.
+            boolean readStarted = gatt.readCharacteristic(ch);
+            if (!readStarted) {
+                // Fall straight through to CCCD enable if read isn't accepted
+                enableBleMidiNotifications(gatt, ch);
+            }
+        }
+
+        // API 33+ (Android 13/14/15/16)
+        @Override
+        public void onCharacteristicRead(
+            BluetoothGatt gatt,
+            BluetoothGattCharacteristic characteristic,
+            byte[] value,
+            int status
+        ) {
+            handleCharReadResult(gatt, characteristic, status);
+        }
+
+        // Legacy API < 33
+        @SuppressWarnings("deprecation")
+        @Override
+        public void onCharacteristicRead(
+            BluetoothGatt gatt,
+            BluetoothGattCharacteristic characteristic,
+            int status
+        ) {
+            if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) {
+                handleCharReadResult(gatt, characteristic, status);
+            }
+        }
+
+        @SuppressLint("MissingPermission")
+        private void handleCharReadResult(
+            BluetoothGatt gatt,
+            BluetoothGattCharacteristic ch,
+            int status
+        ) {
+            if (gatt != bleGatt) return;
+            if (status == BluetoothGatt.GATT_INSUFFICIENT_AUTHENTICATION
+                || status == BluetoothGatt.GATT_INSUFFICIENT_ENCRYPTION
+                || status == 137 /* GATT_AUTH_FAIL */) {
+                // Roland demands encrypted bonding — trigger/wait for Android's Pair dialog cleanly!
+                if (bleDevice != null && bleDevice.getBondState() != BluetoothDevice.BOND_BONDED) {
+                    bleWaitingForBond = true;
+                    if (bleDevice.getBondState() == BluetoothDevice.BOND_NONE) {
+                        bleDevice.createBond();
+                    }
+                    emitBleStatus("Tap PAIR on the Android prompt to link " + bleName + "…");
+                    return;
+                }
+            }
+            // Proceed to subscribe to MIDI notifications
+            mainHandler.postDelayed(() -> {
+                if (bleGatt == gatt && bleMidiChar != null && !bleUserDisconnected) {
+                    enableBleMidiNotifications(gatt, ch);
+                }
+            }, 150);
+        }
+
+        @SuppressLint("MissingPermission")
+        @Override
+        public void onDescriptorWrite(
+            BluetoothGatt gatt,
+            BluetoothGattDescriptor descriptor,
+            int status
+        ) {
+            if (gatt != bleGatt) return;
+            if (status == BluetoothGatt.GATT_INSUFFICIENT_AUTHENTICATION
+                || status == BluetoothGatt.GATT_INSUFFICIENT_ENCRYPTION
+                || status == 137) {
+                if (bleDevice != null && bleDevice.getBondState() != BluetoothDevice.BOND_BONDED) {
+                    bleWaitingForBond = true;
+                    if (bleDevice.getBondState() == BluetoothDevice.BOND_NONE) {
+                        bleDevice.createBond();
+                    }
+                    emitBleStatus("Tap PAIR on the Android prompt to link " + bleName + "…");
+                    return;
+                }
+            }
+
+            if (status != BluetoothGatt.GATT_SUCCESS) {
+                failPendingBleCall("[notify] CCCD subscribe failed (status=" + status + ").");
+                return;
+            }
+
+            // Notifications are genuinely live! Request low-latency BLE connection interval.
+            try {
+                gatt.requestConnectionPriority(BluetoothGatt.CONNECTION_PRIORITY_HIGH);
+            } catch (Exception ignored) {}
+
+            bleLive = true;
+            bleWaitingForBond = false;
             emitDevicesChanged();
+            resolvePendingBleCall();
+        }
 
-            JSObject res = new JSObject();
-            res.put("ok", true);
-            res.put("id", handleId);
-            res.put("name", label);
-            res.put("hasOutput", handle.inputPort != null);
-            call.resolve(res);
-        }, mainHandler);
+        // API 33+ (Android 13/14/15/16) — receives live BLE MIDI note packets!
+        @Override
+        public void onCharacteristicChanged(
+            BluetoothGatt gatt,
+            BluetoothGattCharacteristic characteristic,
+            byte[] value
+        ) {
+            if (gatt == bleGatt && value != null && value.length >= 3) {
+                parseBleMidiPacket(value);
+            }
+        }
+
+        // Legacy API < 33
+        @SuppressWarnings("deprecation")
+        @Override
+        public void onCharacteristicChanged(
+            BluetoothGatt gatt,
+            BluetoothGattCharacteristic characteristic
+        ) {
+            if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU && gatt == bleGatt) {
+                byte[] val = characteristic.getValue();
+                if (val != null && val.length >= 3) {
+                    parseBleMidiPacket(val);
+                }
+            }
+        }
+    };
+
+    @SuppressLint("MissingPermission")
+    private void enableBleMidiNotifications(BluetoothGatt gatt, BluetoothGattCharacteristic ch) {
+        boolean localOk = gatt.setCharacteristicNotification(ch, true);
+        if (!localOk) {
+            failPendingBleCall("[notify] setCharacteristicNotification returned false.");
+            return;
+        }
+        BluetoothGattDescriptor cccd = ch.getDescriptor(CCCD_UUID);
+        if (cccd == null) {
+            // Some BLE MIDI peripherals lack an explicit CCCD; treat local notify as live
+            bleLive = true;
+            emitDevicesChanged();
+            resolvePendingBleCall();
+            return;
+        }
+        boolean started;
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            int code = gatt.writeDescriptor(cccd, BluetoothGattDescriptor.ENABLE_NOTIFICATION_VALUE);
+            started = (code == BluetoothGatt.GATT_SUCCESS || code == 0);
+        } else {
+            @SuppressWarnings("deprecation")
+            boolean setOk = cccd.setValue(BluetoothGattDescriptor.ENABLE_NOTIFICATION_VALUE);
+            @SuppressWarnings("deprecation")
+            boolean writeOk = setOk && gatt.writeDescriptor(cccd);
+            started = writeOk;
+        }
+        if (!started) {
+            failPendingBleCall("[notify] writeDescriptor failed to start.");
+        }
+    }
+
+    private void resolvePendingBleCall() {
+        mainHandler.post(() -> {
+            if (pendingBleTimeout != null) {
+                mainHandler.removeCallbacks(pendingBleTimeout);
+                pendingBleTimeout = null;
+            }
+            PluginCall call = pendingBleConnectCall;
+            pendingBleConnectCall = null;
+            if (call != null) {
+                JSObject res = new JSObject();
+                res.put("ok", true);
+                res.put("id", bleHandleId);
+                res.put("name", bleName);
+                res.put("hasOutput", bleMidiChar != null);
+                call.resolve(res);
+            }
+        });
+    }
+
+    private void failPendingBleCall(String reason) {
+        mainHandler.post(() -> {
+            if (pendingBleTimeout != null) {
+                mainHandler.removeCallbacks(pendingBleTimeout);
+                pendingBleTimeout = null;
+            }
+            PluginCall call = pendingBleConnectCall;
+            pendingBleConnectCall = null;
+            closeBleGattQuietly();
+            emitDevicesChanged();
+            if (call != null) {
+                call.reject(reason);
+            }
+        });
+    }
+
+    @SuppressLint("MissingPermission")
+    private void closeBleGattQuietly() {
+        bleLive = false;
+        bleWaitingForBond = false;
+        bleMidiChar = null;
+        if (bleGatt != null) {
+            try { bleGatt.disconnect(); } catch (Exception ignored) {}
+            try { bleGatt.close(); } catch (Exception ignored) {}
+            bleGatt = null;
+        }
     }
 
     @PluginMethod
     public void disconnectBluetoothMidi(PluginCall call) {
-        closeHandlesByTransport("bluetooth");
+        bleUserDisconnected = true;
+        if (pendingBleTimeout != null) {
+            mainHandler.removeCallbacks(pendingBleTimeout);
+            pendingBleTimeout = null;
+        }
+        pendingBleConnectCall = null;
+        closeBleGattQuietly();
+        bleDevice = null;
         emitDevicesChanged();
         JSObject res = new JSObject();
         res.put("ok", true);
         call.resolve(res);
     }
+
+    /**
+     * Spec-compliant BLE-MIDI 1.0 packet decoder.
+     * Format: [header (bit7=1)] ([timestamp (bit7=1)] [status (bit7=1)]? [d1 (bit7=0)] [d2?])*
+     */
+    private void parseBleMidiPacket(byte[] data) {
+        int len = data.length;
+        if (len < 3) return;
+
+        int i = 1; // skip header byte 0
+        while (i < len) {
+            int b = data[i] & 0xFF;
+
+            // Skip timestamp byte (bit7=1)
+            if ((b & 0x80) != 0) {
+                i++;
+                if (i >= len) break;
+                b = data[i] & 0xFF;
+            }
+
+            // Status byte (bit7=1)
+            if ((b & 0x80) != 0) {
+                if (b >= 0xF8) {
+                    // System Real-Time — ignore without disturbing running status
+                    i++;
+                    continue;
+                }
+                if (b == 0xF0) {
+                    // SysEx — skip until 0xF7
+                    i++;
+                    while (i < len && (data[i] & 0xFF) != 0xF7) i++;
+                    if (i < len) i++;
+                    continue;
+                }
+                if (b >= 0xF1 && b <= 0xF7) {
+                    bleRunningStatus = 0;
+                    i++;
+                    continue;
+                }
+                bleRunningStatus = b;
+                i++;
+            }
+
+            if (bleRunningStatus == 0) {
+                i++;
+                continue;
+            }
+
+            int type = bleRunningStatus & 0xF0;
+            int dataLen = (type == 0xC0 || type == 0xD0) ? 1 : 2;
+            if (i + dataLen > len) break;
+
+            int d1 = data[i] & 0x7F;
+            int d2 = dataLen == 2 ? (data[i + 1] & 0x7F) : 0;
+            i += dataLen;
+
+            if (type == 0x90 || type == 0x80 || type == 0xB0) {
+                JSObject ev = new JSObject();
+                ev.put("status", bleRunningStatus);
+                ev.put("data1", d1);
+                ev.put("data2", d2);
+                ev.put("transport", "bluetooth");
+                notifyListeners("midiMessage", ev);
+            }
+        }
+    }
+
+    // ---- NATIVE USB MIDI (via MidiManager) ----
 
     @PluginMethod
     public void connectUsbMidi(PluginCall call) {
@@ -424,6 +852,7 @@ public class NativeMidiPlugin extends Plugin {
             return;
         }
 
+        @SuppressWarnings("deprecation")
         MidiDeviceInfo[] infos = midiManager.getDevices();
         List<MidiDeviceInfo> usbInfos = new ArrayList<>();
         if (infos != null) {
@@ -441,12 +870,11 @@ public class NativeMidiPlugin extends Plugin {
             return;
         }
 
-        final int total = usbInfos.size();
-        final int[] remaining = { total };
+        final int[] remaining = { usbInfos.size() };
         final AtomicBoolean resolved = new AtomicBoolean(false);
 
         for (MidiDeviceInfo info : usbInfos) {
-            openNonBluetoothDevice(info, () -> {
+            openUsbDevice(info, () -> {
                 remaining[0]--;
                 if (remaining[0] <= 0 && resolved.compareAndSet(false, true)) {
                     JSObject res = new JSObject();
@@ -465,21 +893,28 @@ public class NativeMidiPlugin extends Plugin {
         }, 4000);
     }
 
-    private void openNonBluetoothDevice(MidiDeviceInfo info, Runnable onDone) {
+    private void openUsbDevice(MidiDeviceInfo info, Runnable onDone) {
         String handleId = "usb:" + info.getId();
-        if (openHandles.containsKey(handleId)) {
-            if (onDone != null) onDone.run();
-            return;
-        }
-        if (midiManager == null) {
+        if (usbHandles.containsKey(handleId) || midiManager == null) {
             if (onDone != null) onDone.run();
             return;
         }
         midiManager.openDevice(info, midiDevice -> {
             if (midiDevice != null) {
                 String label = extractDeviceName(info, "USB MIDI Piano");
-                OpenMidiHandle handle = attachMidiPorts(handleId, label, "usb", info, midiDevice);
-                openHandles.put(handleId, handle);
+                OpenUsbHandle handle = new OpenUsbHandle(handleId, label, info.getId(), midiDevice);
+                int outCount = info.getOutputPortCount();
+                for (int i = 0; i < outCount; i++) {
+                    MidiOutputPort port = midiDevice.openOutputPort(i);
+                    if (port != null) {
+                        port.connect(new UsbMidiStreamReceiver());
+                        handle.outputPorts.add(port);
+                    }
+                }
+                if (info.getInputPortCount() > 0) {
+                    handle.inputPort = midiDevice.openInputPort(0);
+                }
+                usbHandles.put(handleId, handle);
                 emitDevicesChanged();
             }
             if (onDone != null) onDone.run();
@@ -493,6 +928,9 @@ public class NativeMidiPlugin extends Plugin {
         call.resolve(res);
     }
 
+    // ---- OUTGOING MIDI (Program Change + Piano Speaker Playback) ----
+
+    @SuppressLint("MissingPermission")
     @PluginMethod
     public void sendMidi(PluginCall call) {
         JSArray arr = call.getArray("bytes");
@@ -505,21 +943,45 @@ public class NativeMidiPlugin extends Plugin {
         }
         String transportFilter = call.getString("transport", "all");
 
-        byte[] bytes = new byte[arr.length()];
+        byte[] raw = new byte[arr.length()];
         for (int i = 0; i < arr.length(); i++) {
-            bytes[i] = (byte) (arr.optInt(i, 0) & 0xFF);
+            raw[i] = (byte) (arr.optInt(i, 0) & 0xFF);
         }
 
         int targets = 0;
-        for (OpenMidiHandle handle : openHandles.values()) {
-            if (handle.inputPort == null) continue;
-            if (!"all".equals(transportFilter) && !handle.transport.equals(transportFilter)) {
-                continue;
+
+        // 1. Send to connected USB MIDI devices
+        if ("all".equals(transportFilter) || "usb".equals(transportFilter)) {
+            for (OpenUsbHandle handle : usbHandles.values()) {
+                if (handle.inputPort == null) continue;
+                try {
+                    handle.inputPort.send(raw, 0, raw.length);
+                    targets++;
+                } catch (IOException ignored) {}
             }
+        }
+
+        // 2. Send to connected BLE MIDI piano (wrapped in BLE-MIDI [0x80, 0x80, ...])
+        if (("all".equals(transportFilter) || "bluetooth".equals(transportFilter))
+            && bleLive && bleGatt != null && bleMidiChar != null) {
+            byte[] pkt = new byte[raw.length + 2];
+            pkt[0] = (byte) 0x80;
+            pkt[1] = (byte) 0x80;
+            System.arraycopy(raw, 0, pkt, 2, raw.length);
             try {
-                handle.inputPort.send(bytes, 0, bytes.length);
-                targets++;
-            } catch (IOException ignored) {}
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                    int code = bleGatt.writeCharacteristic(
+                        bleMidiChar,
+                        pkt,
+                        BluetoothGattCharacteristic.WRITE_TYPE_NO_RESPONSE
+                    );
+                    if (code == BluetoothGatt.GATT_SUCCESS || code == 0) targets++;
+                } else {
+                    @SuppressWarnings("deprecation")
+                    boolean ok = writeCharLegacy(bleGatt, bleMidiChar, pkt);
+                    if (ok) targets++;
+                }
+            } catch (Exception ignored) {}
         }
 
         JSObject res = new JSObject();
@@ -528,40 +990,16 @@ public class NativeMidiPlugin extends Plugin {
         call.resolve(res);
     }
 
-    private OpenMidiHandle attachMidiPorts(
-        String handleId,
-        String label,
-        String transport,
-        MidiDeviceInfo info,
-        MidiDevice midiDevice
+    @SuppressLint("MissingPermission")
+    @SuppressWarnings("deprecation")
+    private boolean writeCharLegacy(
+        BluetoothGatt gatt,
+        BluetoothGattCharacteristic ch,
+        byte[] pkt
     ) {
-        OpenMidiHandle handle = new OpenMidiHandle(handleId, label, transport, info.getId(), midiDevice);
-
-        // Open device's OUTPUT ports (MIDI coming FROM piano -> KeyStrike)
-        int outCount = info.getOutputPortCount();
-        for (int i = 0; i < outCount; i++) {
-            MidiOutputPort port = midiDevice.openOutputPort(i);
-            if (port != null) {
-                port.connect(new MidiStreamReceiver(transport));
-                handle.outputPorts.add(port);
-            }
-        }
-
-        // Open device's INPUT port 0 (MIDI going FROM KeyStrike -> Roland speakers/tones)
-        if (info.getInputPortCount() > 0) {
-            handle.inputPort = midiDevice.openInputPort(0);
-        }
-
-        return handle;
-    }
-
-    private void closeHandlesByTransport(String transport) {
-        for (Map.Entry<String, OpenMidiHandle> entry : openHandles.entrySet()) {
-            if (transport.equals(entry.getValue().transport)) {
-                entry.getValue().closeQuietly();
-                openHandles.remove(entry.getKey());
-            }
-        }
+        ch.setWriteType(BluetoothGattCharacteristic.WRITE_TYPE_NO_RESPONSE);
+        ch.setValue(pkt);
+        return gatt.writeCharacteristic(ch);
     }
 
     private String extractDeviceName(MidiDeviceInfo info, String fallback) {
@@ -578,13 +1016,22 @@ public class NativeMidiPlugin extends Plugin {
 
     private JSArray buildDevicesArray() {
         JSArray arr = new JSArray();
-        for (OpenMidiHandle h : openHandles.values()) {
+        for (OpenUsbHandle h : usbHandles.values()) {
             JSObject obj = new JSObject();
             obj.put("id", h.id);
             obj.put("name", h.name);
-            obj.put("transport", h.transport);
+            obj.put("transport", "usb");
             obj.put("connected", true);
             obj.put("hasOutput", h.inputPort != null);
+            arr.put(obj);
+        }
+        if (bleLive && bleHandleId != null) {
+            JSObject obj = new JSObject();
+            obj.put("id", bleHandleId);
+            obj.put("name", bleName != null ? bleName : "Roland Bluetooth MIDI");
+            obj.put("transport", "bluetooth");
+            obj.put("connected", true);
+            obj.put("hasOutput", bleMidiChar != null);
             arr.put(obj);
         }
         return arr;
@@ -596,17 +1043,17 @@ public class NativeMidiPlugin extends Plugin {
         notifyListeners("devicesChanged", payload);
     }
 
-    /**
-     * Parses raw Android MidiReceiver byte slices (handling multiple messages per packet,
-     * running status, and SysEx skipping) and emits clean note/CC events to KeyStrike JS.
-     */
-    private class MidiStreamReceiver extends MidiReceiver {
-        private final String transport;
-        private int runningStatus = 0;
+    private void emitBleStatus(String message) {
+        JSObject payload = new JSObject();
+        payload.put("message", message);
+        notifyListeners("bleStatus", payload);
+    }
 
-        MidiStreamReceiver(String transport) {
-            this.transport = transport;
-        }
+    /**
+     * Parses raw Android MidiReceiver byte slices from USB MIDI ports.
+     */
+    private class UsbMidiStreamReceiver extends MidiReceiver {
+        private int runningStatus = 0;
 
         @Override
         public void onSend(byte[] msg, int offset, int count, long timestamp) {
@@ -615,24 +1062,13 @@ public class NativeMidiPlugin extends Plugin {
 
             while (i < end) {
                 int b = msg[i] & 0xFF;
-
-                // System Real-Time (1 byte, can appear anywhere)
-                if (b >= 0xF8) {
-                    i++;
-                    continue;
-                }
-
-                // SysEx start -> skip until 0xF7 or next status byte
+                if (b >= 0xF8) { i++; continue; }
                 if (b == 0xF0) {
                     i++;
-                    while (i < end && (msg[i] & 0xFF) != 0xF7 && (msg[i] & 0x80) == 0) {
-                        i++;
-                    }
+                    while (i < end && (msg[i] & 0xFF) != 0xF7 && (msg[i] & 0x80) == 0) i++;
                     if (i < end && (msg[i] & 0xFF) == 0xF7) i++;
                     continue;
                 }
-
-                // Other System Common
                 if (b >= 0xF1 && b <= 0xF7) {
                     runningStatus = 0;
                     if (b == 0xF2) i += 3;
@@ -640,16 +1076,11 @@ public class NativeMidiPlugin extends Plugin {
                     else i++;
                     continue;
                 }
-
                 if ((b & 0x80) != 0) {
                     runningStatus = b;
                     i++;
                 }
-
-                if (runningStatus == 0) {
-                    i++;
-                    continue;
-                }
+                if (runningStatus == 0) { i++; continue; }
 
                 int type = runningStatus & 0xF0;
                 int dataLen = (type == 0xC0 || type == 0xD0) ? 1 : 2;
@@ -659,13 +1090,12 @@ public class NativeMidiPlugin extends Plugin {
                 int d2 = dataLen == 2 ? (msg[i + 1] & 0x7F) : 0;
                 i += dataLen;
 
-                // Forward Note On (0x90), Note Off (0x80), and Control Change (0xB0, e.g. Sustain)
                 if (type == 0x90 || type == 0x80 || type == 0xB0) {
                     JSObject ev = new JSObject();
                     ev.put("status", runningStatus);
                     ev.put("data1", d1);
                     ev.put("data2", d2);
-                    ev.put("transport", transport);
+                    ev.put("transport", "usb");
                     notifyListeners("midiMessage", ev);
                 }
             }

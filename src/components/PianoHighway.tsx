@@ -677,7 +677,12 @@ export const PianoHighway: React.FC<PianoHighwayProps> = React.memo(({
           return;
         }
 
-        // ARCADE MODE hit check: difficulty-scaled timing windows
+        // ARCADE MODE hit check: difficulty-scaled timing windows (+ Bluetooth latency offset)
+        const bleOffsetSec =
+          ev.source === 'bluetooth'
+            ? ((curSettings.bleLatencyMs ?? 20) / 1000) * curTempo
+            : 0;
+        const judgedSongTime = nowSongTime - bleOffsetSec;
         const diffInfo = PLAY_DIFFICULTY_INFO[propsRef.current.playDifficulty];
         const win = diffInfo.windows;
         const maxWindowSongSec = (win.goodMs / 1000) * curTempo;
@@ -688,7 +693,7 @@ export const PianoHighway: React.FC<PianoHighwayProps> = React.memo(({
           if (n.midi !== midi || !isTargetNote(n, hm)) continue;
           const st = noteStatesRef.current.get(n.id);
           if (!st || st.status !== 'pending') continue;
-          const songDelta = Math.abs(n.time - nowSongTime);
+          const songDelta = Math.abs(n.time - judgedSongTime);
           if (songDelta <= maxWindowSongSec) {
             const realDeltaMs = (songDelta / Math.max(0.2, curTempo)) * 1000;
             if (realDeltaMs < bestRealDelta) {

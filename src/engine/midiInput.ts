@@ -81,6 +81,7 @@ export class MidiInputManager {
   private bleCharacteristic: BleCharacteristic | null = null;
   private listeners = new Set<MidiEventCallback>();
   private deviceListeners = new Set<DeviceListCallback>();
+  private bleStatusListeners = new Set<(message: string) => void>();
   private usbDevices = new Map<string, MidiDeviceSummary>();
   private bleSummary: MidiDeviceSummary | null = null;
   private bleUserDisconnected = false;
@@ -111,6 +112,13 @@ export class MidiInputManager {
       this.notifyDevices();
     }).catch(() => undefined);
 
+    NativeMidi.addListener('bleStatus', (ev) => {
+      if (ev.message) {
+        this.bleLastLog = ev.message;
+        this.bleStatusListeners.forEach((cb) => cb(ev.message));
+      }
+    }).catch(() => undefined);
+
     NativeMidi.getConnectedDevices()
       .then((res) => {
         this.nativeDevices = res.devices || [];
@@ -121,6 +129,11 @@ export class MidiInputManager {
 
   public isNativeAndroid(): boolean {
     return isNativeAndroidMidi();
+  }
+
+  public subscribeBleStatus(cb: (message: string) => void): () => void {
+    this.bleStatusListeners.add(cb);
+    return () => this.bleStatusListeners.delete(cb);
   }
 
   public getBleLog(): string {

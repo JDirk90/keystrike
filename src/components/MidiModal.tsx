@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { Bluetooth, CheckCircle2, Piano, Usb, X, AlertCircle } from 'lucide-react';
 import type { AppSettings, InstrumentId, MidiDeviceSummary } from '../types';
 import { midiInput } from '../engine/midiInput';
@@ -26,6 +26,12 @@ export const MidiModal: React.FC<MidiModalProps> = ({
   const [pendingPair, setPendingPair] = useState<boolean>(() => midiInput.hasPendingBlePairing());
   const [nativeCandidates, setNativeCandidates] = useState<NativeBleMidiCandidate[]>([]);
   const isNative = midiInput.isNativeAndroid();
+
+  useEffect(() => {
+    return midiInput.subscribeBleStatus((msg) => {
+      setStatusMsg({ ok: !msg.toLowerCase().includes('dropped'), text: msg });
+    });
+  }, []);
 
   const handleUsb = async () => {
     setBusy('usb');
@@ -91,6 +97,7 @@ export const MidiModal: React.FC<MidiModalProps> = ({
 
   const bleDevice = devices.find((d) => d.transport === 'bluetooth');
   const rolandCh = settings.rolandMidiChannel ?? 4;
+  const bleLatencyMs = settings.bleLatencyMs ?? 20;
 
   const handleTestTone = async (id: InstrumentId) => {
     const def = INSTRUMENTS[id];
@@ -122,7 +129,7 @@ export const MidiModal: React.FC<MidiModalProps> = ({
             <Piano size={20} />
             <h2>MIDI Setup</h2>
             <span style={{ fontSize: 11, opacity: 0.55, marginLeft: 4 }}>
-              {isNative ? 'Android APK v11' : 'v11'}
+              {isNative ? 'Android APK v12' : 'v12'}
             </span>
           </div>
           <button className="icon-btn" onClick={onClose} aria-label="Close">
@@ -282,6 +289,24 @@ export const MidiModal: React.FC<MidiModalProps> = ({
                 onChange={(e) => onUpdateSettings({ autoSwitchRolandTone: e.target.checked })}
               />
             </label>
+
+            <div className="toggle-row" style={{ flexDirection: 'column', alignItems: 'stretch', gap: 6 }}>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                <div>
+                  <div className="toggle-title">Bluetooth Hit Offset</div>
+                  <div className="toggle-sub">Compensates wireless lag (USB stays 0 ms)</div>
+                </div>
+                <strong style={{ fontSize: 13 }}>{bleLatencyMs} ms</strong>
+              </div>
+              <input
+                type="range"
+                min={0}
+                max={80}
+                step={5}
+                value={bleLatencyMs}
+                onChange={(e) => onUpdateSettings({ bleLatencyMs: parseInt(e.target.value, 10) })}
+              />
+            </div>
           </div>
 
           <div className="roland-tone-test">

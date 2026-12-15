@@ -43,6 +43,10 @@ export interface NativeMidiPluginInterface {
     eventName: 'devicesChanged',
     listenerFunc: (event: { devices: NativeConnectedMidiDevice[] }) => void
   ): Promise<PluginListenerHandle>;
+  addListener(
+    eventName: 'bleStatus',
+    listenerFunc: (event: { message: string }) => void
+  ): Promise<PluginListenerHandle>;
 }
 
 export const NativeMidi = registerPlugin<NativeMidiPluginInterface>('NativeMidi');

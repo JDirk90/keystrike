@@ -126,5 +126,6 @@ export interface AppSettings {
   noteColorMode?: NoteColorMode;
   autoSwitchRolandTone?: boolean;
   rolandMidiChannel?: number; // 4 = Roland FP-30X/NUVOLA-GX live part, 1 = standard GM
+  bleLatencyMs?: number; // 0..80 ms compensation applied to Bluetooth MIDI hits
   lookaheadSeconds: number; // 2.0 .. 4.5
 }

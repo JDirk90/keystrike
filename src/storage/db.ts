@@ -28,6 +28,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
   noteColorMode: 'auto',
   autoSwitchRolandTone: true,
   rolandMidiChannel: 4,
+  bleLatencyMs: 20,
   lookaheadSeconds: 3.0,
 };
 
