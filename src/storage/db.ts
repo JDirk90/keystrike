@@ -8,8 +8,13 @@ import type {
   SparkStyle,
 } from '../types';
 import { analyzeSongIntensity } from '../engine/difficultyEngine';
-import { assignHandsBySplit, cleanSongBoundaries } from '../engine/songParser';
-import { detectSongPack } from '../engine/wishlistPacks';
+import {
+  AUTO_HANDS_VERSION,
+  cleanSongBoundaries,
+  handsLookMachineSplit,
+} from '../engine/songParser';
+import { assignHandsAuto } from '../engine/handSplitter';
+import { detectSongPack, type PackSettings } from '../engine/wishlistPacks';
 
 const DB_NAME = 'keystrike-piano-db';
 const DB_VERSION = 1;
@@ -29,7 +34,9 @@ export const DEFAULT_SETTINGS: AppSettings = {
   autoSwitchRolandTone: true,
   rolandMidiChannel: 4,
   bleLatencyMs: 20,
-  lookaheadSeconds: 3.0,
+  lookaheadSeconds: 2.5, // seconds of music on screen; was 3.0 before v16 (see change log)
+  tabletVolume: 1,
+  countIn: true,
 };
 
 export const PROFILE_AVATARS = [
@@ -203,20 +210,36 @@ export async function loadImportedSongs(): Promise<SongData[]> {
       await deleteItem('songs', s.id).catch(() => undefined);
       continue;
     }
-    // Auto-repair overlapping 4-hand duet tracks (e.g. Right Hand spanning down into deep bass & Left Hand into high treble)
     let notes = s.notes;
     let singleTrack = s.singleTrack;
-    const rh = notes.filter((n) => n.hand === 'right');
-    const lh = notes.filter((n) => n.hand === 'left');
-    if (rh.length > 10 && lh.length > 10) {
-      const rMin = Math.min(...rh.map((n) => n.midi));
-      const rMax = Math.max(...rh.map((n) => n.midi));
-      const lMin = Math.min(...lh.map((n) => n.midi));
-      const lMax = Math.max(...lh.map((n) => n.midi));
-      const overlap = Math.min(rMax, lMax) - Math.max(rMin, lMin);
-      if (rMax - rMin >= 32 && lMax - lMin >= 32 && overlap >= 22) {
-        notes = assignHandsBySplit(notes, s.splitPoint ?? 60);
+    let autoHandsVersion = s.autoHandsVersion;
+
+    // Automatic hands (v16): songs whose hands were a guess get the moving split, once.
+    // A guess = no hands in the file (singleTrack), hands made by the old Middle C rule
+    // (e.g. audio-converter songs), or an overlapping 4-hand duet. The result is saved with
+    // autoHandsVersion so this never runs again for that song; only left/right labels change.
+    if (s.autoHandsVersion !== AUTO_HANDS_VERSION) {
+      const rh = notes.filter((n) => n.hand === 'right');
+      const lh = notes.filter((n) => n.hand === 'left');
+      let duet = false;
+      if (rh.length > 10 && lh.length > 10) {
+        const rMin = Math.min(...rh.map((n) => n.midi));
+        const rMax = Math.max(...rh.map((n) => n.midi));
+        const lMin = Math.min(...lh.map((n) => n.midi));
+        const lMax = Math.max(...lh.map((n) => n.midi));
+        const overlap = Math.min(rMax, lMax) - Math.max(rMin, lMin);
+        duet = rMax - rMin >= 32 && lMax - lMin >= 32 && overlap >= 22;
+      }
+      if (singleTrack || duet || handsLookMachineSplit(notes, s.splitPoint ?? 60)) {
+        notes = assignHandsAuto(notes);
         singleTrack = true;
+        autoHandsVersion = AUTO_HANDS_VERSION;
+        await saveImportedSong({
+          ...s,
+          notes,
+          singleTrack,
+          autoHandsVersion: AUTO_HANDS_VERSION,
+        }).catch(() => undefined);
       }
     }
 
@@ -238,6 +261,7 @@ export async function loadImportedSongs(): Promise<SongData[]> {
       notes,
       duration,
       singleTrack,
+      autoHandsVersion,
       pack,
       intensityTier: metrics.tier,
       intensityMetrics: metrics,
@@ -308,11 +332,57 @@ export async function saveHighScore(entry: HighScoreEntry): Promise<void> {
 }
 
 // ---- SETTINGS ----
+const PACK_SETTINGS_KEY = 'keystrike-pack-settings-v1';
+
+/** Settings from pack.txt files (icon, colour, artist), by lower-case pack name. */
+export function loadPackSettings(): Record<string, PackSettings> {
+  try {
+    const raw = localStorage.getItem(PACK_SETTINGS_KEY);
+    return raw ? (JSON.parse(raw) as Record<string, PackSettings>) : {};
+  } catch {
+    return {};
+  }
+}
+
+export function savePackSettings(map: Record<string, PackSettings>) {
+  try {
+    localStorage.setItem(PACK_SETTINGS_KEY, JSON.stringify(map));
+  } catch {
+    // storage unavailable: settings still apply for this session
+  }
+}
+
+const FOLDED_SECTIONS_KEY = 'keystrike-folded-sections-v1';
+
+/** Song-list sections that are folded shut, e.g. "tier:3" or "pack:ABBA". */
+export function loadFoldedSections(): Set<string> {
+  try {
+    const raw = localStorage.getItem(FOLDED_SECTIONS_KEY);
+    return new Set(raw ? (JSON.parse(raw) as string[]) : []);
+  } catch {
+    return new Set();
+  }
+}
+
+export function saveFoldedSections(keys: Set<string>) {
+  try {
+    localStorage.setItem(FOLDED_SECTIONS_KEY, JSON.stringify([...keys]));
+  } catch {
+    // storage full or unavailable: folding still works for this session
+  }
+}
+
 export function loadSettings(): AppSettings {
   try {
     const raw = localStorage.getItem(SETTINGS_KEY);
     if (!raw) return { ...DEFAULT_SETTINGS };
-    return { ...DEFAULT_SETTINGS, ...JSON.parse(raw) };
+    // lookaheadSeconds has no on-screen control: it's a design value, so always use the built-in one
+    // (an old saved 3.0 would otherwise hide changes to it)
+    return {
+      ...DEFAULT_SETTINGS,
+      ...JSON.parse(raw),
+      lookaheadSeconds: DEFAULT_SETTINGS.lookaheadSeconds,
+    };
   } catch {
     return { ...DEFAULT_SETTINGS };
   }

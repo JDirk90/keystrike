@@ -1,0 +1,293 @@
+{
+  "title": "KeyStrike Change Log",
+  "intro": "What changed in each version, and why. Newest first. The Word copy is rebuilt from docs/change-log.json with: npm run docs",
+  "entries": [
+    {
+      "version": "v16",
+      "date": "2026-12-15",
+      "status": "Built and tested on the PC (many parts clicked through in a hidden browser). Not yet tried on the tablet or the Roland.",
+      "sections": [
+        {
+          "heading": "16 new sounds, including silly ones",
+          "what": [
+            "Band & Orchestra: Trumpet, Tuba, Accordion, Banjo, Xylophone, Kalimba, Steel Drums, Ocarina.",
+            "Voices: Choir \"Aah\", Humming \"Mmm\", Jazz Scat \"La La\".",
+            "Silly: Woof Woof, Tweety Birds, Ha-Ha Laughs, Bottle Blow, Orchestra Hit.",
+            "With the Roland connected, the game switches the piano to its own built-in version of the sound (real recorded choir, scat singer, dog, laugh).",
+            "Without the Roland, the tablet or PC makes its own version. The voices use vowel shaping, so the choir sings \"aah\" and the scat singer sings a new syllable on each note (la, la, doo, ba, lee, la, bop)."
+          ],
+          "why": [
+            "Jaden wanted more sounds, including silly ones, because the Roland can make choir and \"la la\" sounds."
+          ],
+          "notes": [
+            "The numbers that tell the Roland which sound to use come from Roland's chart for its LX pianos. The chart for Jaden's model couldn't be downloaded, but the LX numbers match the ones the game already used for Grand Piano and Harpsichord.",
+            "Not yet checked on the real piano. Jazz Scat is the most likely to be wrong, because it's Roland's own sound rather than a standard one. Choir, Jazz and Woof buttons were added to Test Roland Tone on the MIDI screen to make checking quick.",
+            "Performance (we've had lag before, so this was measured): the tablet's sound-maker is only used during a song when the tablet makes the sound itself (no Roland, Tablet Synth on, or background notes over Bluetooth; over USB the Roland plays them). The voices and some silly sounds took 2 to 2.5 times the work of the Grand Piano per note. Background notes (the ones the game plays for you) now use a lighter build of those sounds: fewer vowel filters, no vibrato, no breath noise. They now cost at most 1.3 times the piano, except Woof Woof and Ha-Ha Laughs at 1.8 times. Your own notes keep the full sound; the heaviest, Choir, is about 0.4 ms per note on the PC. Not yet measured on the tablet."
+          ]
+        },
+        {
+          "heading": "The Sound menu (music note in the top bar)",
+          "what": [
+            "A new music-note button in the home screen's top bar opens the Sound menu. Every player can use it.",
+            "Pick \"Song's Own Sound\" (each song plays its usual sound) or any sound from the tiles. Tapping a tile plays a short preview.",
+            "Each player keeps their own pick. Switching player switches the sound. Free Jam uses the pick too (it used to be stuck on Grand Piano).",
+            "Options in the menu: Metronome Click, Fill In Extra Notes, and Tablet Volume (new). These three are shared by the whole tablet, not per player.",
+            "The song screen's Sound card shows what will actually play, and tapping it opens the menu."
+          ],
+          "why": [
+            "Changing the sound is fun for kids, so it shouldn't be locked to profile 1.",
+            "Per player, so one kid's Woof Woof doesn't follow the next player."
+          ]
+        },
+        {
+          "heading": "What only profile 1 can do",
+          "what": [
+            "Importing songs, moving songs between packs, removing songs.",
+            "Setting a song's own sound (the one \"Song's Own Sound\" plays). This moved into the song's settings (gear button), which now shows on every song for profile 1.",
+            "Creating players, deleting players, and editing other players. Everyone can still edit their own player."
+          ],
+          "why": [
+            "Profile 1 looks after the song information and the players. Anything about how the game sounds is for everyone."
+          ]
+        },
+        {
+          "heading": "\"Backing Audio\" is now \"Fill In Extra Notes\"",
+          "what": [
+            "The switch moved from the MIDI screen into the Sound menu and was renamed."
+          ],
+          "why": [
+            "It plays every note you aren't playing: the other hand when you practise one hand, and also the chords and extra notes that Easy, Medium and Hard leave out. So on Easy you tap the simple part and still hear the whole song. An earlier name, \"Play the Other Hand\", was wrong; Jaden spotted it. \"Play the Rest of the Song\" was accurate but too long, so Jaden picked \"Fill In Extra Notes\"."
+          ]
+        },
+        {
+          "heading": "The hand split is now automatic, and it moves with the music",
+          "what": [
+            "Some song files don't say which hand plays which notes. Before, the game drew a fixed line at Middle C: everything above went to the right hand, everything below to the left. Profile 1 could move the line with a slider.",
+            "Now the game works it out. It reads the song one chord at a time and keeps the most comfortable ways of sharing the notes between two hands. Each hand remembers where it is and what it's still holding down. Uncomfortable choices cost points: one hand stretching past a sixth (and much more past a tenth), more than five notes in one hand, a big jump with no time to move, a hand crossing over the other, or a hand drifting far onto the other's side of Middle C. The cheapest path through the whole song wins.",
+            "So when a melody dips below Middle C, the right hand follows it down, like a real pianist's.",
+            "The hand-split sliders are gone (song settings and the in-song practice panel)."
+          ],
+          "why": [
+            "The fixed line never looked at the music, and nobody should have to guess where to put it.",
+            "Discovery: the audio converter (Convert Audio to MIDI) also splits at Middle C and labels its tracks \"Right Hand\" and \"Left Hand\". The game used to trust those labels, so most of the library never got any smarter split. The game now spots hands that match the Middle C rule almost exactly (98.5% or more) and re-splits them."
+          ],
+          "notes": [
+            "Accuracy, tested against 17 hand-arranged piano songs on this PC (hands hidden, then guessed): the correct hand for 92.3% of notes on average per song, up from 86.3% with the old line. Every one of them scored the same or better. Big ones: Chrono Trigger 91% to 96%, This Is Halloween 85% to 98%, Delfino Plaza 40% to 81%. Kids' songs: 93% to 100%.",
+            "Weak spot: Gerudo Valley (about 36%, the old line got 33%). Its two hands overlap heavily around Middle C, which no rule-based method untangles.",
+            "Comfort across 93 converted songs: moments where one hand must stretch past an octave or play more than five notes dropped from 16.4% to 11.7%. Most of what's left are huge chords from the audio transcriptions that no two hands could play; the Expert difficulty already trims those.",
+            "Speed: about 2 milliseconds per 1,000 notes on the PC. A long song takes well under a tenth of a second on a tablet.",
+            "Songs already on the tablet: on the first launch after this update, songs whose hands were a guess are re-split once and saved with a \"done\" mark so it never repeats. Only the left/right labels change. Hand-arranged songs are never touched. Doing it on every launch instead would have added a second or two of loading.",
+            "New imports are split as they come in. Built-in songs have their hands written out and are unaffected.",
+            "If the method is ever improved, raising AUTO_HANDS_VERSION in the code makes every guessed song re-split once."
+          ]
+        },
+        {
+          "heading": "Folding sections in the song list",
+          "what": [
+            "Tap a section header (a tier like \"T2 Chill\" or a pack like \"ABBA\") to fold it shut or open it again. The arrow on the right shows which way it is.",
+            "Two buttons next to the song count: Fold all (arrows pointing together) and Unfold all (arrows pointing apart). They work in both the Tiers and Packs views, on that view's sections.",
+            "Folded sections are remembered between launches, separately for each view.",
+            "While searching, every section stays open (and the buttons are greyed out) so no match is hidden."
+          ],
+          "why": [
+            "The library keeps growing and the list was getting long to scroll."
+          ],
+          "notes": [
+            "Folded sections don't draw their songs at all, so a mostly folded list is also lighter for the tablet."
+          ]
+        },
+        {
+          "heading": "Song list order",
+          "what": [
+            "Tiers view: tiers easiest to hardest (unchanged), then packs in the usual order (Kids Songs first), then songs A–Z within each pack. Before, songs inside a pack were ranked by difficulty.",
+            "Packs view: packs A–Z, with Custom Songs last; inside each pack, easiest tier first, then A–Z. Before, packs followed a fixed hand-made list in the code, and packs not on it sank to the bottom.",
+            "A–Z ignores capital letters and a leading \"The\", \"A\" or \"An\" (The Itsy Bitsy Spider sorts under I), and puts numbers in order (Song 2 before Song 10)."
+          ],
+          "why": [
+            "Inside one tier the songs are already about as hard as each other, so ranking them again by difficulty made the list harder to scan. A–Z is easier to find things in (Jaden).",
+            "With more packs being added, a fixed list meant every new pack landed at the bottom. A–Z keeps the Packs view predictable (Jaden)."
+          ]
+        },
+        {
+          "heading": "Songs now go into the pack their folder names",
+          "what": [
+            "A song imported from a folder (in a .zip or with PC Sync) goes into the pack that folder names. It joins an existing pack only when the folder names that pack, exactly or as whole words (\"Zelda - Across Hyrule\" = Zelda: Across Hyrule, \"Christmas Songs\" = Christmas). Otherwise the folder name becomes a new pack.",
+            "Loose .mid files (no folder) still get their pack guessed from song-title keywords, as before.",
+            "Re-importing a song you already have from a folder that names a different pack moves it to that pack, and clears an artist name that only came from the old pack. A pack picked by hand in the song's settings is never overridden.",
+            "The Pack list in a song's settings now shows every pack in the library (e.g. Freezepop), A–Z, not just the built-in ones."
+          ],
+          "why": [
+            "Jaden's Freezepop folder landed in KPop Demon Hunters. Folder names were matched against song keywords with no whole-word check, and KPop's keywords include its song \"Free\", which is inside \"Freezepop\". The same bug sent a \"Zelda - Breath of the Wild\" folder to Zelda: Across Hyrule (keyword \"zelda\").",
+            "Trust the folder name: making a folder is an explicit choice of pack."
+          ],
+          "notes": [
+            "To fix songs already misfiled: re-import their folder (.zip or PC Sync). The game reports how many it moved.",
+            "Every other pack folder on the PC was checked and still lands in the same pack as before."
+          ]
+        },
+        {
+          "heading": "Pack settings file: pack.txt",
+          "what": [
+            "A pack folder can hold a small text file named pack.txt that sets the pack's icon, colour and artist. Write it in Notepad, one setting per line:",
+            "icon: 🧊   |   color: #38bdf8   |   artist: Freezepop   (each on its own line)",
+            "icon: any emoji; it shows on the pack's section header and on every song row. color: a colour code like #38bdf8 or a colour word like hotpink. artist: shown under songs that don't have their own artist (instead of \"Imported MIDI\").",
+            "The pack's name always comes from the folder name. The file is read by the .zip import and by PC Sync; re-importing a folder updates its settings, so to change an icon, edit pack.txt and sync again.",
+            "Packs without a pack.txt get a 🎵 icon and a colour picked from their name, so they don't all look the same. Built-in packs keep their look unless a pack.txt says otherwise."
+          ],
+          "why": [
+            "Trusting the folder name means new packs aren't in the game's built-in list, so they had no icon or colour. Jaden wanted each pack folder to carry its own settings, and writes the files by hand.",
+            "A plain text file instead of a .json file: forgiving to type by hand. A typo only loses that one line; in .json one missing comma breaks the whole file.",
+            "No \"sound\" setting in the file: a song's sound is set per song (in its settings), which Jaden preferred to a pack-wide default."
+          ],
+          "notes": [
+            "Loose .mid files picked without a folder can't carry a pack.txt; they keep the title-keyword guess.",
+            "Unknown lines are ignored, and bad colour codes are skipped, so a pack.txt never breaks an import.",
+            "Colours and the two themes (tested with screenshots): pack colours are only used as a faint band in the song banner, a thin edge on song rows and a small swatch, never behind text at full strength, so text stays readable with any colour. Without help, colours close to a theme's background disappeared: black and navy in dark mode, white and pastels in light mode.",
+            "Fixed: the song-row edge made its colour see-through by adding to a 6-digit colour code, so colour words (hotpink) and short codes (#f0f) gave no edge. It now works with any colour.",
+            "Safety net (added at Jaden's request): any colour now shows in both themes. In dark mode a colour that looks too dark is lifted; in light mode one that looks too pale is deepened. It goes by how bright a colour looks to the eye (OKLCH lightness: dark theme at least 0.55, light theme at most 0.70), so the hue stays and colours already in range don't change. Black becomes a visible grey in dark mode, white a visible grey in light mode, yellow turns slightly mustard in light mode. Older browsers without this colour feature just use the colour as written."
+          ]
+        },
+        {
+          "heading": "Bigger notes: 2.5 seconds of music on screen, taller shortest notes",
+          "what": [
+            "The highway now shows 2.5 seconds of music above the keyboard instead of 3. Every note is 20% taller and scrolls 20% faster.",
+            "The shortest notes are drawn at least 22 pixels tall instead of 16. Together with the change above, they are about 37% bigger than before.",
+            "Short notes now show their note name when Labels is on: names were only drawn on notes at least 20 pixels tall, so the old 16-pixel notes never had one.",
+            "The look-ahead is no longer saved per tablet. It has no on-screen control, so the game always uses the built-in value, and a future change reaches everyone."
+          ],
+          "why": [
+            "Short notes looked like dots by the time they reached the keyboard (Jaden).",
+            "A note's top edge is the cue for letting go. Showing less time makes notes genuinely taller and keeps that cue exact. Only drawing short notes taller would make them look longer than they are, which teaches a wrong picture of the music. That was ruled out except for a few pixels on the very shortest notes (about 0.03 seconds of difference).",
+            "2.5 seconds is still well above what players use: good sight-readers look about a second ahead and beginners less. More look-ahead makes notes smaller and harder to time. For learners, the tempo slider and Wait mode give more real time without shrinking notes.",
+            "A target of 30–40% bigger, not double (Jaden). Not a player setting: beginners can't know which size they need, and it's one less toggle."
+          ],
+          "notes": [
+            "Scoring: only when you press is scored. Letting go is never scored; long notes (half a second or more) give bonus points while held.",
+            "Not yet tried during real play; the numbers are from the drawing code."
+          ]
+        },
+        {
+          "heading": "Sections: practise one part of a song",
+          "what": [
+            "Every song is split into practice sections automatically: about one per 30 seconds of music, at most 5. Songs under 30 seconds stay whole.",
+            "Song screen: under Play / Wait / Listen, across the full width, a \"Practice Section:\" label followed by numbered buttons, each sized by its section's length. Pick one, then Play, Wait or Listen plays only that section. Tap it again to go back to the whole song.",
+            "Practising a section: only its notes show and count. Each pass starts with a 2-second run-up, and after the last note there are 1.5 seconds of breathing room before it repeats. It loops until you stop.",
+            "During play, top-left beside the song title: restart, previous section, play/pause, next section. These are the controls for where you are in the song; the top right keeps the other settings (hands, settings panel, piano). While practising, the arrows switch to the neighbouring section; in a whole-song run they jump ahead or back in the song. The progress bar shows faint ticks where sections start, and the section being practised is highlighted in gold.",
+            "The ‹ › arrows go straight into practising a section: it is highlighted in gold, only its notes show, it loops automatically, and the score goes back to 0 (practice never saves a high score). From a whole-song run, ‹ practises the section you are in if you are more than 3 seconds into it, otherwise the one before, like \"previous\" on a music player.",
+            "⟲ Restart always means the whole song from the beginning, and leaves section practice."
+          ],
+          "why": [
+            "Lesson apps (Simply Piano, Flowkey and others) teach a song in short parts before playing it all. Jaden wanted section buttons under the Play button and section jumping during play.",
+            "Cap of 5 sections and looping with breathing room: Jaden's choices. Practice only: section runs never save a score or stars, so high scores stay comparable. Jumping during a whole-song run makes it unranked, the same as dragging the progress bar.",
+            "Full width with a \"Practice Section:\" label and slightly taller buttons, so it reads as one choice for all three buttons rather than part of the Play button (Jaden).",
+            "Top-left grouping (Jaden): the arrows were agreed for the top bar; putting restart and play/pause with them groups everything that controls your place in the song, which also fixed the crowding next to the score.",
+            "Jaden: pressing a section arrow means \"I want to work on this part\", so it should switch to practice right away, even though that drops the current score. ⟲ as \"whole song\" gives a clear way back; a section doesn't need its own restart because it loops within half a minute."
+          ],
+          "notes": [
+            "How sections are found: song files don't help (none of the library's MIDIs have real section markers, and the audio-converted ones all claim 120 BPM, so their bar lines don't match the music). The game cuts at breathing points instead: a pause before a note, silence, or a long held note ending a phrase, judged against that song's usual gap between notes. All cuts are chosen together so they land on the strongest breathing points while keeping sections close to equal length.",
+            "Tested on the 125 library songs: the pause before a chosen cut averaged 3.2 times an ordinary gap between notes; 74 songs get 5 sections, 11 get 4, 13 get 3, 16 get 2, 11 short ones stay whole; the most uneven song (Gangnam Style) has its longest section 2.8 times its shortest; all 125 songs take under a second.",
+            "Checked in the game by clicking through it in a hidden browser: Silent Night splits at 0:20; practising section 2 loops 0:40 back to 0:18 and never shows results; the arrows jump correctly and grey out at the ends.",
+            "Coming next (agreed plan): drag on the progress bar to loop any stretch; Early / Late (and Short / Long on held notes) after hits; an end-of-song screen that colours each section by how it went with one gentle \"try this section again\"; a subtle colour-only glow showing where each hand should be."
+          ]
+        },
+        {
+          "heading": "In-song settings panel: clearer colours, Count-In, Loop A/B removed",
+          "what": [
+            "The note-colour button now says what you are seeing: \"Colors: By Note\" (each note name has its own colour, matching marks on the keyboard) or \"Colors: By Hand\" (blue for right hand, red for left). \"Auto\" is gone from the button. Until someone taps it, Easy shows By Note and the other levels By Hand; after a tap it keeps that choice.",
+            "The Loop A / Loop B button is gone.",
+            "New \"Count-In\" switch (on by default): a click on each 3 · 2 · 1 of the countdown before the song starts, so the first note lands on \"go\". Practice sections now show the same 3 · 2 · 1 (and clicks) before every pass."
+          ],
+          "why": [
+            "\"Auto\" hid what it was doing: on Easy it showed By Note, so Zelda's Lullaby turned some notes red and others teal, while \"Hands\" made everything blue (Easy is right hand only). Jaden found that confusing.",
+            "Loop A/B needed taps at exactly the right moments while playing. Sections now cover practising a part, and dragging on the progress bar to loop any stretch is planned next (the loop machinery stays for that).",
+            "Count-In replaces Loop A/B so the panel keeps four buttons (Jaden). The hardest moment for a beginner is coming in on time on the first note. The clicks follow the countdown rather than the song's stated tempo, because 45 of the converted songs claim 120 BPM whatever their real speed; they still slow down with the tempo slider."
+          ]
+        },
+        {
+          "heading": "Progress bar: tap to jump, drag to loop",
+          "what": [
+            "Tap anywhere on the progress bar to jump there. Drag the round handle to scrub, as before.",
+            "Press anywhere else on the bar and drag: a gold stretch follows your finger, and letting go loops that stretch exactly like a practice section (run-up, 3 · 2 · 1, only its notes, no score). Drags shorter than 2 seconds count as a tap.",
+            "Tapping or scrubbing while practising goes back to the whole song at that spot; ⟲ also goes back to the whole song from the start."
+          ],
+          "why": [
+            "From the Synthesia lesson: the progress bar doubles as the loop tool, which is much easier than tapping Loop A and Loop B at the right moments while playing (Jaden liked it \"fully\")."
+          ],
+          "notes": [
+            "The bar is now a small custom control (the browser's built-in slider can't tell \"drag the handle\" from \"drag the bar\"). It has a taller touch area than it looks and still works with the keyboard's arrow keys.",
+            "Tested in a hidden browser with simulated touches: tap at 75% jumped to 0:31 of Silent Night; dragging 20%–45% looped about 0:08–0:18 (back to 0:07 for the run-up each time); dragging the handle to 90% scrubbed to 0:37 and left the loop.",
+            "The old Loop A/B machinery is no longer used by anything; it can be deleted in a later tidy-up."
+          ]
+        },
+        {
+          "heading": "Early / Late, Short / Long",
+          "what": [
+            "When a hit is Great or Good rather than Perfect, a small EARLY or LATE appears under the rating. Perfect hits show nothing extra.",
+            "Held notes (about half a second or longer): letting go clearly before the note ends shows SHORT; still holding the key well after it ends shows LONG. \"Clearly\" means more than a quarter of the note's length (at least 0.15 s early or 0.3 s late).",
+            "With the sustain pedal down, letting go of the key is fine, so Short / Long isn't judged then. Pressing the same key again (a repeated note) never counts as Long.",
+            "The game keeps count of early, late, short and long hits and your average timing, ready for the end-of-song screen."
+          ],
+          "why": [
+            "From the Yousician / Playground Sessions lesson: saying which way you were off (rushing or dragging) helps more than just \"Good\" vs \"Great\" (Jaden).",
+            "Only shown when you are off, and as one small extra word, to keep the screen calm."
+          ],
+          "notes": [
+            "Scoring is unchanged: Short / Long are feedback only; held notes still earn bonus points while held.",
+            "Checked in a hidden browser by pressing keys during Hot Cross Buns: 8 hits = 5 Perfect + 2 Great + 1 Good, and the 3 non-Perfect hits were split into 2 early + 1 late; a held note released early counted as Short; no errors.",
+            "A hidden test hook exposes live stats in the PC test version only (it is removed from the tablet build)."
+          ]
+        },
+        {
+          "heading": "End-of-song screen: how each section went",
+          "what": [
+            "After a Play-mode run of a song with sections, the results screen shows the section strip with each block tinted by how that section went: green (90% or better), amber (70–89%), red (below 70%). Tap any block to practise that section straight away.",
+            "One gentle nudge at most: if your weakest section isn't green, a single \"Try section N again\" button. If everything is green, no advice.",
+            "Timing as a picture: a short line from EARLY to LATE with a dot at your average timing (the middle mark is on time; the ends are 120 ms off). \"Short N\" / \"Long N\" appear under it only if any happened.",
+            "Score, stars, accuracy, combo and the Perfect / Great / Good / Miss counts are unchanged."
+          ],
+          "why": [
+            "From the lesson apps: say where it went wrong and offer to practise that part, without paragraphs of advice. Jaden asked for this only \"if implemented well\", so it is one row of blocks, at most one button, and one small line.",
+            "Only for Play mode: Wait and Listen don't judge timing."
+          ],
+          "notes": [
+            "Section accuracy uses the same weighting as the game's accuracy (Perfect 1, Great 0.8, Good 0.55, Miss 0). Sections with fewer than 3 notes are never picked for the nudge.",
+            "Checked in a hidden browser: a deliberately sloppy Silent Night run gave two red sections (19%, 3%), \"Try section 2 again\", the timing dot left of centre (78 ms early) and \"Short 7\"; tapping the nudge started practising section 2 at 0:18; no errors."
+          ]
+        },
+        {
+          "heading": "Hand zones: a soft glow where each hand plays next",
+          "what": [
+            "During a song, the keys each hand will play in the next ~1.2 seconds get a faint tint in that hand's colour (blue right, red left), with a thin bar of the same colour along the top edge of the keyboard.",
+            "When a hand has to move, the glow slides to the new spot ahead of time, so the move is visible before it happens. It fades in and out gently, covers only keys your hands will actually play, and follows the hand buttons (L / Both / R) and practice sections."
+          ],
+          "why": [
+            "From the Rock Band Pro Keys lesson (it warned when your hands had to shift). Jaden: \"make it subtle, don't use text, just colour and non-text UI.\" It uses the hand assignments from the automatic hand splitter."
+          ],
+          "notes": [
+            "Strength: tint at 10% of the hand colour, bar at 75%. Easy-mode songs (one hand) show one zone. Not shown in Free Jam.",
+            "Checked in a hidden browser during Silent Night: red tint on the left hand's C3, blue over the right hand's E–G; no errors. Not yet seen on the tablet."
+          ]
+        }
+      ]
+    },
+    {
+      "version": "v10 to v15",
+      "date": "2026-12-14 to 2026-12-15",
+      "status": "From the commit messages; written before this log existed.",
+      "sections": [
+        {
+          "heading": "Earlier versions",
+          "what": [
+            "v15: faster Bluetooth MIDI connection, redesigned song screen for 39- and 61-key keyboards, bigger centred in-song display.",
+            "v14: fixed a Bluetooth pairing bug.",
+            "v13: Listen mode follows the Easy/Medium/Hard/Expert setting.",
+            "v12: fixes for the Android 15 status bar and Bluetooth MIDI, plus a Bluetooth hit-timing slider.",
+            "v11: lit keys match the colour of the hand playing them; stray clicks removed from song starts and ends; tighter automatic keyboard width.",
+            "Android app: native APK with Bluetooth and USB MIDI.",
+            "v10: first version on GitHub."
+          ]
+        }
+      ]
+    }
+  ]
+}

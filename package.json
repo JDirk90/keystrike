@@ -7,7 +7,8 @@
     "dev": "vite --host",
     "dev:https": "vite --host --mode https",
     "build": "tsc -b && vite build",
-    "preview": "vite preview --host"
+    "preview": "vite preview --host",
+    "docs": "node tools/build-docs.mjs"
   },
   "dependencies": {
     "@capacitor/android": "^6.2.4",

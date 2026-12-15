@@ -39,10 +39,18 @@ interface FloatingText {
   x: number;
   y: number;
   text: string;
+  sub?: string; // smaller second line, e.g. EARLY / LATE under GOOD
   color: string;
   life: number;
   maxLife: number;
 }
+
+// Hand zones: how far ahead (song seconds) to look for where each hand plays next
+const HAND_ZONE_LOOKAHEAD = 1.2;
+
+// Short / Long on held notes: how far from the note's end counts as clearly off (song seconds)
+const shortTolerance = (duration: number) => Math.max(0.15, duration * 0.25);
+const longTolerance = (duration: number) => Math.max(0.3, duration * 0.25);
 
 interface FreePlayRibbon {
   midi: number;
@@ -61,12 +69,13 @@ interface PianoHighwayProps {
   isPlaying: boolean;
   seekTrigger: { time: number; seq: number } | null;
   restartSeq: number;
-  loopA: number | null;
-  loopB: number | null;
+  /** Practising one section: only its notes show and count, and it loops with breathing room. */
+  practiceRange?: { start: number; end: number } | null;
   settings: AppSettings;
   onTimeUpdate: (time: number, duration: number, waiting: boolean) => void;
   onStatsUpdate: (stats: GameStats) => void;
-  onSongComplete: (stats: GameStats) => void;
+  /** results: each judged note's time and judgment (for colouring sections on the end screen) */
+  onSongComplete: (stats: GameStats, results: { time: number; judgment: string }[]) => void;
   onMidiActivity?: (info: { noteName: string; velocity: number; sustain: boolean }) => void;
 }
 
@@ -77,6 +86,13 @@ interface NoteState {
 }
 
 const LEAD_IN_SECONDS = 2.0;
+// Section practice: run-up before the section's first note, and breathing room after its last
+const PRACTICE_LEAD_SECONDS = 2.0;
+const PRACTICE_TAIL_SECONDS = 1.5;
+
+/** Is this note part of the section being practised (always true when not practising)? */
+const inPracticeRange = (n: NoteEvent, range: { start: number; end: number } | null | undefined) =>
+  !range || (n.time >= range.start - 0.01 && n.time < range.end - 0.001);
 
 function computeStars(accuracy: number): number {
   if (accuracy >= 95) return 5;
@@ -107,7 +123,8 @@ function getRainbowPitch(midi: number) {
   return RAINBOW_PITCH_COLORS[((midi % 12) + 12) % 12];
 }
 
-function shouldUseRainbow(
+/** Colour notes by which note they are (true) or by which hand plays them (false). */
+export function shouldUseRainbow(
   colorMode: AppSettings['noteColorMode'],
   playDifficulty: PlayDifficulty,
   gameMode: GameMode
@@ -229,8 +246,7 @@ export const PianoHighway: React.FC<PianoHighwayProps> = React.memo(({
   isPlaying,
   seekTrigger,
   restartSeq,
-  loopA,
-  loopB,
+  practiceRange,
   settings,
   onTimeUpdate,
   onStatsUpdate,
@@ -255,8 +271,7 @@ export const PianoHighway: React.FC<PianoHighwayProps> = React.memo(({
     sparkStyle,
     tempo,
     isPlaying,
-    loopA,
-    loopB,
+    practiceRange,
     settings,
     onTimeUpdate,
     onStatsUpdate,
@@ -272,8 +287,7 @@ export const PianoHighway: React.FC<PianoHighwayProps> = React.memo(({
     sparkStyle,
     tempo,
     isPlaying,
-    loopA,
-    loopB,
+    practiceRange,
     settings,
     onTimeUpdate,
     onStatsUpdate,
@@ -290,6 +304,12 @@ export const PianoHighway: React.FC<PianoHighwayProps> = React.memo(({
   const completedRef = useRef<boolean>(false);
   const sustainRef = useRef<boolean>(false);
   const lastBeatIndexRef = useRef<number>(-999);
+  const lastCountRef = useRef<number>(0); // which 3-2-1 count-in click last played
+  // Soft glow over where each hand plays next (slides ahead of hand moves)
+  const handZonesRef = useRef({
+    left: { x0: 0, x1: 0, alpha: 0 },
+    right: { x0: 0, x1: 0, alpha: 0 },
+  });
   const keyLayoutRef = useRef<KeyRect[]>([]);
   const keyMapRef = useRef<Map<number, KeyRect>>(new Map());
   const layoutCacheRef = useRef<{
@@ -315,8 +335,12 @@ export const PianoHighway: React.FC<PianoHighwayProps> = React.memo(({
   const floatsRef = useRef<FloatingText[]>([]);
   const ribbonsRef = useRef<FreePlayRibbon[]>([]);
   const activeHoldsRef = useRef<
-    Map<string, { midi: number; endTime: number; nextTickTime: number }>
+    Map<string, { midi: number; endTime: number; nextTickTime: number; duration: number }>
   >(new Map());
+  // Held notes whose end has passed while the key is still down (watching for "LONG")
+  const overdueHoldsRef = useRef<Map<string, { midi: number; endTime: number; duration: number }>>(
+    new Map()
+  );
   const demoLitKeysRef = useRef<Map<number, { endTime: number; hand: 'left' | 'right' }>>(new Map());
 
   const statsRef = useRef<GameStats>({
@@ -361,8 +385,9 @@ export const PianoHighway: React.FC<PianoHighwayProps> = React.memo(({
     const map = new Map<string, NoteState>();
     let targetCount = 0;
     if (curSong) {
+      const range = propsRef.current.practiceRange;
       for (const n of notes) {
-        const alreadyPassed = n.time < startTime - 0.05;
+        const alreadyPassed = n.time < startTime - 0.05 || !inPracticeRange(n, range);
         map.set(n.id, {
           status: alreadyPassed ? 'hit' : 'pending',
           backingPlayed: alreadyPassed,
@@ -389,7 +414,14 @@ export const PianoHighway: React.FC<PianoHighwayProps> = React.memo(({
       stars: 5,
       lastJudgment: null,
       lastJudgmentTime: 0,
+      early: 0,
+      late: 0,
+      timingSumMs: 0,
+      timedHits: 0,
+      short: 0,
+      long: 0,
     };
+    overdueHoldsRef.current.clear();
     propsRef.current.onStatsUpdate({ ...statsRef.current });
     propsRef.current.onTimeUpdate(
       Math.max(0, startTime),
@@ -398,12 +430,14 @@ export const PianoHighway: React.FC<PianoHighwayProps> = React.memo(({
     );
   };
 
-  // Reset when song, mode, handMode, playDifficulty, or restart button changes
+  // Reset when song, mode, handMode, playDifficulty, practice section, or restart button changes
   useEffect(() => {
     audioSynth.stopAll();
     midiInput.stopAllOutputNotes();
-    resetSongState(-LEAD_IN_SECONDS);
-  }, [song?.id, mode, handMode, playDifficulty, restartSeq]);
+    resetSongState(
+      practiceRange ? practiceRange.start - PRACTICE_LEAD_SECONDS : -LEAD_IN_SECONDS
+    );
+  }, [song?.id, mode, handMode, playDifficulty, restartSeq, practiceRange?.start, practiceRange?.end]);
 
   // Silence any ringing backing/demo notes when paused or unmounted
   useEffect(() => {
@@ -441,7 +475,7 @@ export const PianoHighway: React.FC<PianoHighwayProps> = React.memo(({
       for (const n of notes) {
         const st = noteStatesRef.current.get(n.id);
         if (!st) continue;
-        if (n.time >= seekTrigger.time - 0.08) {
+        if (n.time >= seekTrigger.time - 0.08 && inPracticeRange(n, propsRef.current.practiceRange)) {
           st.status = 'pending';
           st.backingPlayed = false;
         } else {
@@ -453,7 +487,7 @@ export const PianoHighway: React.FC<PianoHighwayProps> = React.memo(({
   }, [seekTrigger?.seq]);
 
   // Spawn visual sparks + floating judgment text
-  const spawnHitEffects = (midi: number, color: string, label?: string) => {
+  const spawnHitEffects = (midi: number, color: string, label?: string, sub?: string) => {
     const keyRect = keyMapRef.current.get(midi);
     if (!keyRect) return;
     const x = keyRect.centerX;
@@ -504,14 +538,22 @@ export const PianoHighway: React.FC<PianoHighwayProps> = React.memo(({
         x,
         y: y - 16,
         text: label,
+        sub,
         color,
         life: 0,
-        maxLife: 0.72,
+        maxLife: sub ? 0.85 : 0.72,
       });
     }
   };
 
-  const applyJudgment = (judgment: HitJudgment, midi?: number) => {
+  /** A small word floating up from a key (SHORT / LONG). */
+  const floatWord = (midi: number, text: string, color: string) => {
+    const keyRect = keyMapRef.current.get(midi);
+    if (!keyRect) return;
+    floatsRef.current.push({ x: keyRect.centerX, y: keyboardTopYRef.current - 22, text, color, life: 0, maxLife: 0.75 });
+  };
+
+  const applyJudgment = (judgment: HitJudgment, midi?: number, sub?: string) => {
     const st = statsRef.current;
     const colors = getThemeColors(propsRef.current.settings.theme);
 
@@ -573,7 +615,7 @@ export const PianoHighway: React.FC<PianoHighwayProps> = React.memo(({
           });
         }
       } else {
-        spawnHitEffects(midi, colorMap[judgment], labelMap[judgment]);
+        spawnHitEffects(midi, colorMap[judgment], labelMap[judgment], sub);
       }
     }
 
@@ -615,6 +657,8 @@ export const PianoHighway: React.FC<PianoHighwayProps> = React.memo(({
 
       if (ev.type === 'noteon') {
         activeKeysRef.current.set(midi, { velocity: vel, pressedAt: ev.timestamp });
+        // Pressing the key again ends any "still holding" watch on it (repeated notes aren't LONG)
+        for (const [id, o] of overdueHoldsRef.current) if (o.midi === midi) overdueHoldsRef.current.delete(id);
         propsRef.current.onMidiActivity?.({
           noteName: midiToName(midi),
           velocity: Math.round(vel * 127),
@@ -712,7 +756,23 @@ export const PianoHighway: React.FC<PianoHighwayProps> = React.memo(({
           st.judgment = judgment;
           const activeEntry = activeKeysRef.current.get(midi);
           if (activeEntry) activeEntry.hand = bestNote.hand;
-          applyJudgment(judgment, midi);
+
+          // Early / Late: signed real-time offset (negative = early). Only named when not Perfect.
+          const signedMs = ((judgedSongTime - bestNote.time) / Math.max(0.2, curTempo)) * 1000;
+          const ts = statsRef.current;
+          ts.timingSumMs = (ts.timingSumMs ?? 0) + signedMs;
+          ts.timedHits = (ts.timedHits ?? 0) + 1;
+          let timingWord: string | undefined;
+          if (judgment !== 'perfect') {
+            if (signedMs < 0) {
+              ts.early = (ts.early ?? 0) + 1;
+              timingWord = 'EARLY';
+            } else {
+              ts.late = (ts.late ?? 0) + 1;
+              timingWord = 'LATE';
+            }
+          }
+          applyJudgment(judgment, midi, timingWord);
 
           // Register long notes (>= 0.55s) for Guitar Hero-style sustain/hold bonus ticks
           if (bestNote.duration >= 0.55) {
@@ -720,6 +780,7 @@ export const PianoHighway: React.FC<PianoHighwayProps> = React.memo(({
               midi: bestNote.midi,
               endTime: bestNote.time + bestNote.duration,
               nextTickTime: Math.max(nowSongTime, bestNote.time) + 0.18,
+              duration: bestNote.duration,
             });
           }
         } else if (
@@ -785,8 +846,6 @@ export const PianoHighway: React.FC<PianoHighwayProps> = React.memo(({
         handMode: hm,
         tempo: curTempo,
         isPlaying: playing,
-        loopA: la,
-        loopB: lb,
         settings: curSettings,
       } = propsRef.current;
 
@@ -900,6 +959,24 @@ export const PianoHighway: React.FC<PianoHighwayProps> = React.memo(({
           const prevTime = currentTimeRef.current;
           currentTimeRef.current += dt * curTempo;
 
+          // Count-in: a click on each 3 · 2 · 1 of the run-up, before the song and before each
+          // practice-section pass (the first note lands on "go")
+          {
+            const runUpTarget = propsRef.current.practiceRange?.start ?? 0;
+            const remaining = runUpTarget - currentTimeRef.current;
+            if (remaining > 0 && remaining <= LEAD_IN_SECONDS + 0.01) {
+              const count = Math.ceil(remaining / (LEAD_IN_SECONDS / 3));
+              if (count !== lastCountRef.current) {
+                lastCountRef.current = count;
+                if (curSettings.countIn !== false && curMode !== 'listen') {
+                  audioSynth.playMetronomeClick(count === 3);
+                }
+              }
+            } else {
+              lastCountRef.current = 0;
+            }
+          }
+
           // Metronome click
           if (curSettings.metronome && curSong.bpm > 0 && currentTimeRef.current >= -1.5) {
             const beatSec = 60 / curSong.bpm;
@@ -987,9 +1064,22 @@ export const PianoHighway: React.FC<PianoHighwayProps> = React.memo(({
             // Award hold bonus points while holding key (or Roland sustain pedal) on long notes
             let holdScored = false;
             for (const [id, hold] of activeHoldsRef.current.entries()) {
-              const held = activeKeysRef.current.has(hold.midi) || sustainRef.current;
+              const keyDown = activeKeysRef.current.has(hold.midi);
+              const held = keyDown || sustainRef.current;
+              // SHORT: let go clearly before the end (not judged while the sustain pedal is down)
+              if (!held && currentTimeRef.current < hold.endTime - shortTolerance(hold.duration)) {
+                activeHoldsRef.current.delete(id);
+                statsRef.current.short = (statsRef.current.short ?? 0) + 1;
+                floatWord(hold.midi, 'SHORT', colors.good);
+                propsRef.current.onStatsUpdate({ ...statsRef.current });
+                continue;
+              }
               if (!held || currentTimeRef.current >= hold.endTime) {
                 activeHoldsRef.current.delete(id);
+                // Still pressing the key (no pedal) as the note ends: watch for LONG
+                if (keyDown && !sustainRef.current && currentTimeRef.current >= hold.endTime) {
+                  overdueHoldsRef.current.set(id, { midi: hold.midi, endTime: hold.endTime, duration: hold.duration });
+                }
                 continue;
               }
               if (currentTimeRef.current >= hold.nextTickTime) {
@@ -1015,31 +1105,51 @@ export const PianoHighway: React.FC<PianoHighwayProps> = React.memo(({
                 }
               }
             }
+            // LONG: still holding the key (no pedal) well after a held note ended
+            for (const [id, o] of overdueHoldsRef.current) {
+              if (!activeKeysRef.current.has(o.midi) || sustainRef.current) {
+                overdueHoldsRef.current.delete(id);
+              } else if (currentTimeRef.current >= o.endTime + longTolerance(o.duration)) {
+                overdueHoldsRef.current.delete(id);
+                statsRef.current.long = (statsRef.current.long ?? 0) + 1;
+                floatWord(o.midi, 'LONG', colors.good);
+                propsRef.current.onStatsUpdate({ ...statsRef.current });
+              }
+            }
+
             if (holdScored) {
               propsRef.current.onStatsUpdate({ ...statsRef.current });
             }
           }
 
-          // A-B Loop wrap
-          if (la !== null && lb !== null && lb > la + 0.5 && currentTimeRef.current >= lb) {
-            currentTimeRef.current = la;
+          // Section practice loop: back to the run-up once the breathing room after the section has passed
+          const pr = propsRef.current.practiceRange;
+          if (pr && currentTimeRef.current >= pr.end + PRACTICE_TAIL_SECONDS) {
+            currentTimeRef.current = pr.start - PRACTICE_LEAD_SECONDS;
             lastBeatIndexRef.current = -999;
             scanIdxRef.current = 0;
+            activeHoldsRef.current.clear();
             for (const n of notes) {
-              if (n.time >= la - 0.05 && n.time <= lb + 0.05) {
-                const st = noteStatesRef.current.get(n.id);
-                if (st) {
-                  st.status = 'pending';
-                  st.backingPlayed = false;
-                }
+              if (!inPracticeRange(n, pr)) continue;
+              const st = noteStatesRef.current.get(n.id);
+              if (st) {
+                st.status = 'pending';
+                st.backingPlayed = false;
               }
             }
           }
 
-          // Song completion check
-          if (currentTimeRef.current >= curSong.duration + 1.1) {
+          // Song completion check (section practice never completes: it loops, and never scores)
+          if (!pr && currentTimeRef.current >= curSong.duration + 1.1) {
             completedRef.current = true;
-            propsRef.current.onSongComplete({ ...statsRef.current });
+            const results: { time: number; judgment: string }[] = [];
+            for (const n of notes) {
+              if (!isTargetNote(n, hm)) continue;
+              const st = noteStatesRef.current.get(n.id);
+              if (st?.judgment) results.push({ time: n.time, judgment: st.judgment });
+              else if (st?.status === 'missed') results.push({ time: n.time, judgment: 'miss' });
+            }
+            propsRef.current.onSongComplete({ ...statsRef.current }, results);
           }
         }
       }
@@ -1099,25 +1209,6 @@ export const PianoHighway: React.FC<PianoHighwayProps> = React.memo(({
           ctx.stroke();
         }
 
-        // Loop A-B visual markers on highway
-        const drawLoopLine = (t: number, tag: string) => {
-          const y = strikeY - (t - tStart) * pxPerSec;
-          if (y < 0 || y > strikeY) return;
-          ctx.save();
-          ctx.strokeStyle = '#fbbf24';
-          ctx.setLineDash([8, 6]);
-          ctx.lineWidth = 2;
-          ctx.beginPath();
-          ctx.moveTo(0, y);
-          ctx.lineTo(cssW, y);
-          ctx.stroke();
-          ctx.fillStyle = '#fbbf24';
-          ctx.font = 'bold 12px system-ui, sans-serif';
-          ctx.fillText(`LOOP ${tag}`, 10, y - 5);
-          ctx.restore();
-        };
-        if (la !== null) drawLoopLine(la, 'A');
-        if (lb !== null) drawLoopLine(lb, 'B');
       }
 
       // ---- 3. DRAW FALLING NOTE BARS (OR FREE PLAY RIBBONS) ----
@@ -1169,6 +1260,7 @@ export const PianoHighway: React.FC<PianoHighwayProps> = React.memo(({
             if (n.time > tVisibleEnd) break; // notes are sorted by time
             if (n.time + n.duration < tNow - 0.35) continue;
             if (n.backingOnly) continue; // Keep simplified Easy/Med/Hard highways ultra clean!
+            if (!inPracticeRange(n, propsRef.current.practiceRange)) continue;
             const keyRect = keyMap.get(n.midi);
             if (!keyRect || keyRect.isBlack !== passBlack) continue;
 
@@ -1176,7 +1268,8 @@ export const PianoHighway: React.FC<PianoHighwayProps> = React.memo(({
             const target = isTargetNote(n, hm);
 
             const bottomY = strikeY - (n.time - tNow) * pxPerSec;
-            const barH = Math.max(16, n.duration * pxPerSec - 3);
+            // Shortest notes are drawn at least 22px tall (was 16) so they read as bars, not dots
+            const barH = Math.max(22, n.duration * pxPerSec - 3);
             const topY = bottomY - barH;
             if (bottomY < 0 || topY > strikeY) continue;
 
@@ -1292,6 +1385,11 @@ export const PianoHighway: React.FC<PianoHighwayProps> = React.memo(({
         ctx.textBaseline = 'middle';
         ctx.fillStyle = f.color;
         ctx.fillText(f.text, f.x, f.y);
+        if (f.sub) {
+          ctx.font = '700 10px system-ui, sans-serif';
+          ctx.globalAlpha = alpha * 0.85;
+          ctx.fillText(f.sub, f.x, f.y + 13);
+        }
         ctx.restore();
         return true;
       });
@@ -1410,16 +1508,61 @@ export const PianoHighway: React.FC<PianoHighwayProps> = React.memo(({
         ctx.stroke();
       }
 
+      // ---- HAND ZONES: a faint tint + thin top bar in each hand's colour over the keys it plays in
+      // the next ~1.2 s. It slides to a new spot before the hand has to move. Colour only, no text.
+      if (curSong && curMode !== 'freeplay') {
+        const tNow = currentTimeRef.current;
+        const horizon = tNow + HAND_ZONE_LOOKAHEAD;
+        const range = propsRef.current.practiceRange;
+        const want: Record<'left' | 'right', [number, number] | null> = { left: null, right: null };
+        for (let i = scanIdxRef.current; i < notes.length; i++) {
+          const n = notes[i];
+          if (n.time > horizon) break;
+          if (n.time + n.duration < tNow) continue;
+          if (n.backingOnly || !isTargetNote(n, hm) || !inPracticeRange(n, range)) continue;
+          const k = keyMap.get(n.midi);
+          if (!k) continue;
+          const z = want[n.hand];
+          want[n.hand] = z ? [Math.min(z[0], k.x), Math.max(z[1], k.x + k.width)] : [k.x, k.x + k.width];
+        }
+        const ease = Math.min(1, dt * 6);
+        for (const hand of ['left', 'right'] as const) {
+          const zone = handZonesRef.current[hand];
+          const target = want[hand];
+          if (target) {
+            if (zone.alpha < 0.02) {
+              zone.x0 = target[0];
+              zone.x1 = target[1];
+            } else {
+              zone.x0 += (target[0] - zone.x0) * ease;
+              zone.x1 += (target[1] - zone.x1) * ease;
+            }
+            zone.alpha += (1 - zone.alpha) * ease;
+          } else {
+            zone.alpha -= zone.alpha * ease;
+          }
+          if (zone.alpha < 0.02) continue;
+          ctx.save();
+          ctx.fillStyle = hand === 'right' ? colors.rightFill : colors.leftFill;
+          ctx.globalAlpha = zone.alpha * 0.1;
+          ctx.fillRect(zone.x0, strikeY, zone.x1 - zone.x0, pianoH);
+          ctx.globalAlpha = zone.alpha * 0.75;
+          ctx.fillRect(zone.x0, strikeY - 3, zone.x1 - zone.x0, 3);
+          ctx.restore();
+        }
+      }
+
       // Subtle 3-2-1 lead-in countdown before beat 1 arrives
       if (
         curSong &&
         playing &&
         curMode !== 'freeplay' &&
         curMode !== 'listen' &&
-        currentTimeRef.current < 0 &&
-        currentTimeRef.current > -LEAD_IN_SECONDS
+        (propsRef.current.practiceRange?.start ?? 0) - currentTimeRef.current > 0 &&
+        (propsRef.current.practiceRange?.start ?? 0) - currentTimeRef.current < LEAD_IN_SECONDS
       ) {
-        const remaining = -currentTimeRef.current; // 2.0 .. 0
+        // 3 · 2 · 1 before the song starts, and before each pass of a practice section
+        const remaining = (propsRef.current.practiceRange?.start ?? 0) - currentTimeRef.current; // 2.0 .. 0
         const stepDur = LEAD_IN_SECONDS / 3;
         const num = Math.min(3, Math.max(1, Math.ceil(remaining / stepDur)));
         const stepFrac = (remaining % stepDur) / stepDur; // 1 -> 0 within each count

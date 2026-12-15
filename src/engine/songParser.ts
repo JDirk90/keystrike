@@ -3,7 +3,28 @@ import { unzipSync, strFromU8 } from 'fflate';
 import type { Hand, NoteEvent, SongData } from '../types';
 import { FULL_PIANO_MAX, FULL_PIANO_MIN, midiToName } from './musicUtils';
 import { analyzeSongIntensity } from './difficultyEngine';
-import { detectSongPack } from './wishlistPacks';
+import { detectSongPack, parsePackTxt, type PackSettings } from './wishlistPacks';
+import { assignHandsAuto } from './handSplitter';
+
+/** Bump when the automatic hand splitter changes enough that saved songs should be redone. */
+export const AUTO_HANDS_VERSION = 1;
+
+/**
+ * True when a song's left/right hands look like a machine guess rather than a real arrangement:
+ * the old fixed Middle C rule reproduces them almost exactly (98.5%+). The audio converter
+ * (midi-converter/convert.py) splits at Middle C this way and labels the result "Right Hand" /
+ * "Left Hand". Hand-arranged songs that happen to split perfectly at Middle C are re-split too;
+ * tests showed the automatic splitter keeps those at 100%.
+ */
+export function handsLookMachineSplit(notes: NoteEvent[], splitPoint = 60): boolean {
+  const hasLeft = notes.some((n) => n.hand === 'left');
+  const hasRight = notes.some((n) => n.hand === 'right');
+  if (!hasLeft || !hasRight || notes.length < 8) return false;
+  const original = new Map(notes.map((n) => [n.id, n.hand]));
+  const guessed = assignHandsBySplit(notes, splitPoint);
+  const same = guessed.filter((n) => original.get(n.id) === n.hand).length;
+  return same / notes.length >= 0.985;
+}
 
 function clampPianoMidi(m: number): number {
   let val = m;
@@ -13,9 +34,10 @@ function clampPianoMidi(m: number): number {
 }
 
 /**
- * Smart hand splitter for single-track MIDIs (such as AI-transcribed piano covers).
- * Uses a configurable splitPoint (default Middle C = 60) plus continuity within simultaneous chords
- * so chords spanning slightly across Middle C stay comfortably in one hand.
+ * The OLD fixed-line hand splitter (everything from Middle C up = right hand, with a small nudge
+ * near the line). No longer used to assign hands: handSplitter.ts does that now. Kept because
+ * handsLookMachineSplit() uses it to recognise hands that were made this way (the audio converter
+ * uses the same rule).
  */
 export function assignHandsBySplit(notes: NoteEvent[], splitPoint = 60): NoteEvent[] {
   const sorted = [...notes].sort((a, b) => a.time - b.time || a.midi - b.midi);
@@ -70,18 +92,6 @@ export function assignHandsBySplit(notes: NoteEvent[], splitPoint = 60): NoteEve
   }
 
   return result;
-}
-
-export function resplitSongHands(song: SongData, splitPoint: number): SongData {
-  const newNotes = assignHandsBySplit(song.notes, splitPoint);
-  const metrics = analyzeSongIntensity(newNotes, song.duration);
-  return {
-    ...song,
-    splitPoint,
-    notes: newNotes,
-    intensityTier: metrics.tier,
-    intensityMetrics: metrics,
-  };
 }
 
 function cleanTitleFromFilename(fileName: string): string {
@@ -280,12 +290,14 @@ export async function parseMidiFile(file: File, folderHint?: string): Promise<So
     deduped.push(n);
   }
 
-  const cleaned = cleanSongBoundaries(singleTrack ? assignHandsBySplit(deduped, 60) : deduped);
+  // Hands that are really a Middle C guess (e.g. from the audio converter) get the smarter split too
+  if (!singleTrack && handsLookMachineSplit(deduped)) singleTrack = true;
+  const cleaned = cleanSongBoundaries(singleTrack ? assignHandsAuto(deduped) : deduped);
   const finalNotes = cleaned.notes;
   const duration = cleaned.duration;
   // Prefer clean filename over MIDI header track name (MIDI headers often say "Piano" or "Track 1")
   const title = cleanTitleFromFilename(file.name) || midi.name?.trim() || 'Imported MIDI';
-  const { pack, suggestedArtist } = detectSongPack(`${title} ${file.name}`, folderHint);
+  const { pack, suggestedArtist, fromFolder } = detectSongPack(`${title} ${file.name}`, folderHint);
   const metrics = analyzeSongIntensity(finalNotes, duration);
 
   return {
@@ -293,6 +305,7 @@ export async function parseMidiFile(file: File, folderHint?: string): Promise<So
     title,
     artist: suggestedArtist || 'Imported MIDI',
     pack,
+    packSource: fromFolder ? 'folder' : 'guess',
     difficulty: 'Custom',
     intensityTier: metrics.tier,
     intensityMetrics: metrics,
@@ -302,7 +315,7 @@ export async function parseMidiFile(file: File, folderHint?: string): Promise<So
     source: 'imported',
     format: 'midi',
     singleTrack,
-    splitPoint: 60,
+    autoHandsVersion: singleTrack ? AUTO_HANDS_VERSION : undefined,
     addedAt: Date.now(),
   };
 }
@@ -478,9 +491,9 @@ export async function parseMusicXmlFile(file: File, folderHint?: string): Promis
   }
 
   notes.sort((a, b) => a.time - b.time || a.midi - b.midi);
-  const finalNotes = hasTwoStaves ? notes : assignHandsBySplit(notes, 60);
+  const finalNotes = hasTwoStaves ? notes : assignHandsAuto(notes);
   const duration = finalNotes.reduce((acc, n) => Math.max(acc, n.time + n.duration), 0);
-  const { pack, suggestedArtist } = detectSongPack(`${title} ${file.name}`, folderHint);
+  const { pack, suggestedArtist, fromFolder } = detectSongPack(`${title} ${file.name}`, folderHint);
   const metrics = analyzeSongIntensity(finalNotes, duration);
 
   return {
@@ -488,6 +501,7 @@ export async function parseMusicXmlFile(file: File, folderHint?: string): Promis
     title,
     artist: artist === 'Imported Sheet Music' && suggestedArtist ? suggestedArtist : artist,
     pack,
+    packSource: fromFolder ? 'folder' : 'guess',
     difficulty: 'Custom',
     intensityTier: metrics.tier,
     intensityMetrics: metrics,
@@ -497,7 +511,7 @@ export async function parseMusicXmlFile(file: File, folderHint?: string): Promis
     source: 'imported',
     format: 'musicxml',
     singleTrack: !hasTwoStaves,
-    splitPoint: 60,
+    autoHandsVersion: hasTwoStaves ? undefined : AUTO_HANDS_VERSION,
     addedAt: Date.now(),
   };
 }
@@ -519,24 +533,35 @@ const VALID_SONG_EXT_RE = /\.(mid|midi|musicxml|xml|mxl)$/i;
  * Unpacks a .zip archive containing .mid / .musicxml / .mxl files (including pack subfolders
  * like `Converted Songs/Frozen/Let It Go.mid`) and parses every track.
  */
+/** Pack settings found in an import, keyed by pack name (from the pack.txt's folder). */
+export type ImportedPackSettings = Record<string, PackSettings>;
+
 export async function parseZipArchive(
   zipFile: File
-): Promise<{ songs: SongData[]; errors: string[] }> {
+): Promise<{ songs: SongData[]; errors: string[]; packs: ImportedPackSettings }> {
   const bytes = new Uint8Array(await zipFile.arrayBuffer());
   const archive = unzipSync(bytes);
   const songs: SongData[] = [];
   const errors: string[] = [];
+  const packs: ImportedPackSettings = {};
 
   for (const [rawPath, content] of Object.entries(archive)) {
     const cleanPath = rawPath.replace(/\\/g, '/');
     if (cleanPath.endsWith('/') || cleanPath.includes('__MACOSX/')) continue;
     const segments = cleanPath.split('/').filter(Boolean);
     const baseName = segments[segments.length - 1];
-    if (!baseName || baseName.startsWith('.') || !VALID_SONG_EXT_RE.test(baseName)) continue;
+    if (!baseName || baseName.startsWith('.')) continue;
 
     // Extract Pack subfolder hint (ignoring generic root wrapper like "Converted Songs")
     const dirs = segments.slice(0, -1).filter((d) => !/^converted[\s_-]*songs$/i.test(d));
     const folderHint = dirs.length > 0 ? dirs[dirs.length - 1] : undefined;
+
+    // A pack folder's pack.txt: icon, colour and artist for that pack
+    if (baseName.toLowerCase() === 'pack.txt') {
+      if (folderHint) packs[detectSongPack('', folderHint).pack] = parsePackTxt(strFromU8(content));
+      continue;
+    }
+    if (!VALID_SONG_EXT_RE.test(baseName)) continue;
 
     try {
       const copy = new Uint8Array(content.byteLength);
@@ -549,14 +574,15 @@ export async function parseZipArchive(
     }
   }
 
-  return { songs, errors };
+  return { songs, errors, packs };
 }
 
 export async function parseImportedFiles(
   files: FileList | File[]
-): Promise<{ songs: SongData[]; errors: string[] }> {
+): Promise<{ songs: SongData[]; errors: string[]; packs: ImportedPackSettings }> {
   const songs: SongData[] = [];
   const errors: string[] = [];
+  const packs: ImportedPackSettings = {};
 
   for (const file of Array.from(files)) {
     if (file.name.toLowerCase().endsWith('.zip')) {
@@ -564,6 +590,7 @@ export async function parseImportedFiles(
         const res = await parseZipArchive(file);
         songs.push(...res.songs);
         errors.push(...res.errors);
+        Object.assign(packs, res.packs);
       } catch (err) {
         errors.push(`${file.name}: ${err instanceof Error ? err.message : 'invalid zip'}`);
       }
@@ -576,5 +603,5 @@ export async function parseImportedFiles(
     }
   }
 
-  return { songs, errors };
+  return { songs, errors, packs };
 }

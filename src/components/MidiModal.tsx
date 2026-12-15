@@ -129,7 +129,7 @@ export const MidiModal: React.FC<MidiModalProps> = ({
             <Piano size={20} />
             <h2>MIDI Setup</h2>
             <span style={{ fontSize: 11, opacity: 0.55, marginLeft: 4 }}>
-              {isNative ? 'Android APK v15' : 'v15'}
+              {isNative ? 'Android APK v16' : 'v16'}
             </span>
           </div>
           <button className="icon-btn" onClick={onClose} aria-label="Close">
@@ -252,18 +252,6 @@ export const MidiModal: React.FC<MidiModalProps> = ({
 
             <label className="toggle-row">
               <div>
-                <div className="toggle-title">Backing Audio</div>
-                <div className="toggle-sub">Plays muted hand &amp; omitted chords</div>
-              </div>
-              <input
-                type="checkbox"
-                checked={settings.backingHandAudio}
-                onChange={(e) => onUpdateSettings({ backingHandAudio: e.target.checked })}
-              />
-            </label>
-
-            <label className="toggle-row">
-              <div>
                 <div className="toggle-title">Piano Speakers (Listen &amp; Backing)</div>
                 <div className="toggle-sub">
                   {isNative
@@ -330,7 +318,18 @@ export const MidiModal: React.FC<MidiModalProps> = ({
               </div>
             </div>
             <div className="test-tone-chips">
-              {(['piano', 'epiano', 'organ', 'harpsichord', 'strings'] as InstrumentId[]).map(
+              {(
+                [
+                  'piano',
+                  'epiano',
+                  'organ',
+                  'harpsichord',
+                  'strings',
+                  'choir',
+                  'scat',
+                  'dog',
+                ] as InstrumentId[]
+              ).map(
                 (id) => (
                   <button key={id} className="tone-test-btn" onClick={() => handleTestTone(id)}>
                     {INSTRUMENTS[id].icon} {INSTRUMENTS[id].label.split(' ')[0]}

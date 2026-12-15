@@ -14,7 +14,26 @@ export type InstrumentId =
   | 'harpsichord'
   | 'organ'
   | 'strings'
-  | 'chiptune';
+  | 'chiptune'
+  // Band & orchestra
+  | 'trumpet'
+  | 'tuba'
+  | 'accordion'
+  | 'banjo'
+  | 'xylophone'
+  | 'kalimba'
+  | 'steeldrums'
+  | 'ocarina'
+  // Voices
+  | 'choir'
+  | 'humming'
+  | 'scat'
+  // Silly
+  | 'dog'
+  | 'bird'
+  | 'laughing'
+  | 'bottle'
+  | 'orchhit';
 
 export interface NoteEvent {
   id: string;
@@ -52,8 +71,10 @@ export interface SongData {
   source: 'builtin' | 'imported';
   format: 'builtin' | 'midi' | 'musicxml';
   preferredInstrument?: InstrumentId; // undefined = Auto
-  singleTrack?: boolean;
-  splitPoint?: number; // default 60 (C4)
+  packSource?: 'folder' | 'guess' | 'manual'; // where the pack came from; 'manual' (set in the song's settings) is never overridden by a re-import
+  singleTrack?: boolean; // true = the file didn't really say which hand plays what, so the game decides
+  splitPoint?: number; // old fixed hand-split line (no longer used; kept so older saved songs still load)
+  autoHandsVersion?: number; // which version of the automatic hand splitter assigned this song's hands
   addedAt: number;
 }
 
@@ -68,6 +89,7 @@ export interface PlayerProfile {
   notePalette?: NotePaletteId;
   sparkStyle?: SparkStyle;
   preferredDifficulty?: PlayDifficulty;
+  soundChoice?: InstrumentId; // the player's pick in the Sound menu; undefined = each song's own sound
   badge?: string;
   createdAt: number;
 }
@@ -113,6 +135,13 @@ export interface GameStats {
   stars: number;
   lastJudgment: HitJudgment | null;
   lastJudgmentTime: number;
+  // Timing feedback (for the end-of-song screen)
+  early?: number; // hits that were Great/Good because they came too soon
+  late?: number; // ...or too late
+  timingSumMs?: number; // sum of signed timing offsets (negative = early), for the average
+  timedHits?: number;
+  short?: number; // held notes let go clearly before their end
+  long?: number; // held notes held clearly past their end
 }
 
 export interface AppSettings {
@@ -127,5 +156,7 @@ export interface AppSettings {
   autoSwitchRolandTone?: boolean;
   rolandMidiChannel?: number; // 4 = Roland FP-30X/NUVOLA-GX live part, 1 = standard GM
   bleLatencyMs?: number; // 0..80 ms compensation applied to Bluetooth MIDI hits
-  lookaheadSeconds: number; // 2.0 .. 4.5
+  lookaheadSeconds: number; // seconds of music shown above the keyboard (design value, not player-set)
+  countIn?: boolean; // clicks on the 3-2-1 before the song (and before each practice-section pass)
+  tabletVolume?: number; // 0..1 loudness of sounds made by the tablet/PC (Roland keeps its own knob)
 }

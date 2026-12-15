@@ -1,13 +1,15 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowLeft,
+  ChevronLeft,
+  ChevronRight,
   Flame,
   Layers,
   Moon,
+  Music,
   Pause,
   Piano,
   Play,
-  Repeat,
   RotateCcw,
   SlidersHorizontal,
   Sparkles,
@@ -30,11 +32,19 @@ import type {
 } from './types';
 import { BUILTIN_SONGS } from './engine/builtinSongs';
 import { PLAY_DIFFICULTY_INFO } from './engine/difficultyEngine';
-import { INSTRUMENTS, resolveSongInstrument } from './engine/instruments';
+import { INSTRUMENTS, resolvePlayerInstrument } from './engine/instruments';
 import { midiInput } from './engine/midiInput';
 import { audioSynth } from './engine/audioSynth';
-import { formatDuration, midiToName } from './engine/musicUtils';
-import { parseImportedFiles, parseSongFile, resplitSongHands } from './engine/songParser';
+import { formatDuration } from './engine/musicUtils';
+import { parseImportedFiles, parseSongFile } from './engine/songParser';
+import {
+  detectSongPack,
+  getPackMeta,
+  packSettingsKey,
+  parsePackTxt,
+  setPackSettings,
+  type PackSettings,
+} from './engine/wishlistPacks';
 import {
   clearAllImportedSongs,
   deleteImportedSong,
@@ -43,19 +53,29 @@ import {
   loadAllScores,
   loadImportedSongs,
   loadInstrumentOverrides,
+  loadPackSettings,
   loadProfiles,
   loadSettings,
   saveActiveProfileId,
   saveHighScore,
   saveImportedSong,
   saveInstrumentOverrides,
+  savePackSettings,
   saveProfile,
   saveSettings,
 } from './storage/db';
-import { PianoHighway } from './components/PianoHighway';
+import { PianoHighway, shouldUseRainbow } from './components/PianoHighway';
 import { LibraryView } from './components/LibraryView';
 import { MidiModal } from './components/MidiModal';
 import { ProfileModal } from './components/ProfileModal';
+import { SoundModal } from './components/SoundModal';
+import { ProgressBar } from './components/ProgressBar';
+import {
+  getSongSections,
+  gradeSections,
+  type PracticeSection,
+  type SectionResult,
+} from './engine/sections';
 
 const INITIAL_STATS: GameStats = {
   score: 0,
@@ -72,6 +92,12 @@ const INITIAL_STATS: GameStats = {
   stars: 5,
   lastJudgment: null,
   lastJudgmentTime: 0,
+  early: 0,
+  late: 0,
+  timingSumMs: 0,
+  timedHits: 0,
+  short: 0,
+  long: 0,
 };
 
 function normalizeSongKey(title: string): string {
@@ -84,6 +110,12 @@ function normalizeSongKey(title: string): string {
 export function App() {
   const [settings, setSettings] = useState<AppSettings>(() => loadSettings());
   const [importedSongs, setImportedSongs] = useState<SongData[]>([]);
+  // pack.txt settings (icon, colour, artist); pushed into the pack look-up before first render
+  const [, setPackSettingsState] = useState<Record<string, PackSettings>>(() => {
+    const saved = loadPackSettings();
+    setPackSettings(saved);
+    return saved;
+  });
   const [profiles, setProfiles] = useState<PlayerProfile[]>([]);
   const [activeProfileId, setActiveProfileId] = useState<string>('');
   const [scores, setScores] = useState<HighScoreEntry[]>([]);
@@ -109,8 +141,8 @@ export function App() {
   const [isPlaying, setIsPlaying] = useState<boolean>(false);
   const [restartSeq, setRestartSeq] = useState<number>(0);
   const [seekTrigger, setSeekTrigger] = useState<{ time: number; seq: number } | null>(null);
-  const [loopA, setLoopA] = useState<number | null>(null);
-  const [loopB, setLoopB] = useState<number | null>(null);
+  // Practising one section (loops with breathing room, never scored); null = whole song
+  const [practice, setPractice] = useState<PracticeSection | null>(null);
   const [wasAssisted, setWasAssisted] = useState<boolean>(false);
 
   // Live telemetry
@@ -122,11 +154,13 @@ export function App() {
     stats: GameStats;
     isNewRecord: boolean;
     ranked: boolean;
+    sections: SectionResult[]; // how each section went (Play mode, songs with 2+ sections)
   } | null>(null);
 
   // Modals & drawers
   const [showMidiModal, setShowMidiModal] = useState(false);
   const [showProfileModal, setShowProfileModal] = useState(false);
+  const [showSoundModal, setShowSoundModal] = useState(false);
   const [showPracticePanel, setShowPracticePanel] = useState(false);
 
   // MIDI devices & activity
@@ -144,6 +178,10 @@ export function App() {
       metaTheme.setAttribute('content', settings.theme === 'neon' ? '#08080c' : '#f4f1ea');
     }
   }, [settings.theme]);
+
+  useEffect(() => {
+    audioSynth.setVolume(settings.tabletVolume ?? 1);
+  }, [settings.tabletVolume]);
 
   useEffect(() => {
     (async () => {
@@ -248,31 +286,94 @@ export function App() {
     setImportedSongs((prev) => [song, ...prev]);
   };
 
+  /**
+   * A song you already have was imported again from a folder that names a different pack:
+   * move it there (the folder is the explicit choice). Never overrides a pack picked by hand in
+   * the song's settings. Clears an artist that was only the old pack's default (e.g. KPop's).
+   * Returns the updated song, or null if nothing changed.
+   */
+  const refileFromFolder = async (
+    existing: SongData,
+    pack: string,
+    suggestedArtist?: string
+  ): Promise<SongData | null> => {
+    if (existing.source !== 'imported' || existing.packSource === 'manual') return null;
+    if ((existing.pack || 'Custom Songs') === pack) return null;
+    const oldDefault = getPackMeta(existing.pack || '').defaultArtist;
+    const artistWasDefault =
+      !existing.artist || existing.artist === 'Imported MIDI' || existing.artist === oldDefault;
+    const updated: SongData = {
+      ...existing,
+      pack,
+      packSource: 'folder',
+      artist: artistWasDefault ? suggestedArtist || 'Imported MIDI' : existing.artist,
+    };
+    await saveImportedSong(updated);
+    return updated;
+  };
+
+  const applyRefiled = (moved: SongData[]) => {
+    if (moved.length === 0) return;
+    const byId = new Map(moved.map((s) => [s.id, s]));
+    setImportedSongs((prev) => prev.map((s) => byId.get(s.id) ?? s));
+  };
+
+  /** Save pack.txt settings found in an import (replaces that pack's previous settings). */
+  const applyPackSettings = (found: Record<string, PackSettings>): number => {
+    const names = Object.keys(found);
+    if (names.length === 0) return 0;
+    setPackSettingsState((prev) => {
+      const next = { ...prev };
+      for (const name of names) next[packSettingsKey(name)] = found[name];
+      setPackSettings(next);
+      savePackSettings(next);
+      return next;
+    });
+    return names.length;
+  };
+
+  const importSummary = (added: number, moved: SongData[], packsUpdated: number, skipped: number) => {
+    const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? '' : 's'}`;
+    const parts = [
+      added > 0 ? `Added ${plural(added, 'track')}` : '',
+      moved.length > 0
+        ? `moved ${moved.length} to ${[...new Set(moved.map((m) => m.pack))].join(', ')}`
+        : '',
+      packsUpdated > 0 ? `updated ${plural(packsUpdated, 'pack')}` : '',
+      skipped > 0 ? `${skipped} skipped` : '',
+    ].filter(Boolean);
+    if (parts.length === 0) return 'All tracks already in library';
+    const text = parts.join(' · ');
+    return text.charAt(0).toUpperCase() + text.slice(1);
+  };
+
   const handleFiles = async (files: FileList | null) => {
     if (!files || files.length === 0) return;
     try {
-      const { songs: parsedSongs, errors } = await parseImportedFiles(files);
-      const existingTitles = new Set(importedSongs.map((s) => s.title.toLowerCase()));
+      const { songs: parsedSongs, errors, packs } = await parseImportedFiles(files);
+      const packsUpdated = applyPackSettings(packs);
+      const existingByKey = new Map(importedSongs.map((s) => [normalizeSongKey(s.title), s]));
       let added = 0;
+      const moved: SongData[] = [];
       for (const s of parsedSongs) {
-        if (existingTitles.has(s.title.toLowerCase())) continue;
+        const existing = existingByKey.get(normalizeSongKey(s.title));
+        if (existing) {
+          if (s.packSource === 'folder') {
+            const updated = await refileFromFolder(existing, s.pack, s.artist);
+            if (updated) moved.push(updated);
+          }
+          continue;
+        }
         await handleImportSong(s);
-        existingTitles.add(s.title.toLowerCase());
+        existingByKey.set(normalizeSongKey(s.title), s);
         added++;
       }
+      applyRefiled(moved);
 
-      if (added > 0) {
-        setToast({
-          ok: true,
-          text:
-            errors.length > 0
-              ? `Added ${added} track${added > 1 ? 's' : ''} (${errors.length} skipped)`
-              : `Added ${added} track${added > 1 ? 's' : ''}`,
-        });
-      } else if (errors.length > 0) {
+      if (added === 0 && moved.length === 0 && packsUpdated === 0 && errors.length > 0) {
         setToast({ ok: false, text: errors[0] });
       } else {
-        setToast({ ok: true, text: 'All tracks already in library' });
+        setToast({ ok: true, text: importSummary(added, moved, packsUpdated, errors.length) });
       }
     } catch (err) {
       setToast({ ok: false, text: err instanceof Error ? err.message : 'Import failed' });
@@ -288,20 +389,41 @@ export function App() {
       if (!res.ok) throw new Error('PC server offline');
       const data = (await res.json()) as {
         files: Array<{ name: string; relPath?: string; folder?: string }>;
+        packFiles?: Array<{ folder: string; relPath: string }>;
       };
+
+      // Pack folders' pack.txt files first, so new songs show the right icon straight away
+      const foundPacks: Record<string, PackSettings> = {};
+      for (const pf of data.packFiles ?? []) {
+        const url = `/api/converted-songs/${pf.relPath.split('/').map(encodeURIComponent).join('/')}`;
+        const r = await fetch(url);
+        if (r.ok) foundPacks[detectSongPack('', pf.folder).pack] = parsePackTxt(await r.text());
+      }
+      const packsUpdated = applyPackSettings(foundPacks);
+
       if (!data.files?.length) {
         setToast({ ok: true, text: 'Converted Songs folder is empty' });
         return;
       }
 
-      const existingKeys = new Set(importedSongs.map((s) => normalizeSongKey(s.title)));
+      const existingByKey = new Map(importedSongs.map((s) => [normalizeSongKey(s.title), s]));
       let added = 0;
+      const moved: SongData[] = [];
       for (const entry of data.files) {
         const cleanName = entry.name
           .replace(/\.(mid|midi|musicxml|xml|mxl)$/i, '')
           .replace(/[_-]+/g, ' ')
           .trim();
-        if (existingKeys.has(normalizeSongKey(cleanName))) continue;
+        const existing = existingByKey.get(normalizeSongKey(cleanName));
+        if (existing) {
+          // Already have it: just make sure it sits in the pack its folder names
+          if (entry.folder) {
+            const { pack, suggestedArtist } = detectSongPack('', entry.folder);
+            const updated = await refileFromFolder(existing, pack, suggestedArtist);
+            if (updated) moved.push(updated);
+          }
+          continue;
+        }
 
         const targetPath = entry.relPath || entry.name;
         const encoded = targetPath
@@ -314,13 +436,17 @@ export function App() {
         const file = new File([blob], entry.name);
         const parsed = await parseSongFile(file, entry.folder);
         await handleImportSong(parsed);
-        existingKeys.add(normalizeSongKey(parsed.title));
+        existingByKey.set(normalizeSongKey(parsed.title), parsed);
         added++;
       }
+      applyRefiled(moved);
 
       setToast({
         ok: true,
-        text: added > 0 ? `Synced ${added} new track${added > 1 ? 's' : ''}` : 'Already up to date',
+        text:
+          added + moved.length + packsUpdated > 0
+            ? importSummary(added, moved, packsUpdated, 0)
+            : 'Already up to date',
       });
     } catch (err) {
       setToast({ ok: false, text: err instanceof Error ? err.message : 'Sync failed' });
@@ -352,17 +478,24 @@ export function App() {
     [settings.autoSwitchRolandTone, settings.rolandMidiChannel]
   );
 
-  const handlePlaySong = (song: SongData, selectedMode: GameMode) => {
+  const handlePlaySong = (
+    song: SongData,
+    selectedMode: GameMode,
+    section: PracticeSection | null = null
+  ) => {
     audioSynth.unlock();
-    const resolvedInst = resolveSongInstrument(song, instrumentOverrides);
+    setPractice(section);
+    const resolvedInst = resolvePlayerInstrument(
+      song,
+      instrumentOverrides,
+      activeProfile?.soundChoice
+    );
     applyInstrument(resolvedInst);
     setSelectedSongId(song.id);
     setActiveSong(song);
     setMode(selectedMode);
     setHandMode('both');
     setTempo(1.0);
-    setLoopA(null);
-    setLoopB(null);
     setWasAssisted(false);
     setCompletionModal(null);
     setShowPracticePanel(false);
@@ -373,7 +506,8 @@ export function App() {
 
   const handleStartFreePlay = () => {
     audioSynth.unlock();
-    applyInstrument('piano');
+    setPractice(null);
+    applyInstrument(activeProfile?.soundChoice ?? 'piano');
     setActiveSong(null);
     setMode('freeplay');
     setCompletionModal(null);
@@ -383,6 +517,7 @@ export function App() {
   };
 
   const handleBackToLibrary = () => {
+    setPractice(null);
     audioSynth.stopAll();
     midiInput.stopAllOutputNotes();
     setIsPlaying(false);
@@ -412,11 +547,6 @@ export function App() {
     setToast({ ok: true, text: 'Cleared imported tracks — ready for a fresh Sync or Import' });
   };
 
-  const handleUpdateSplitPoint = async (song: SongData, splitPoint: number) => {
-    const updated = resplitSongHands(song, splitPoint);
-    await handleUpdateSong(updated);
-  };
-
   const handleSelectProfile = (id: string) => {
     setActiveProfileId(id);
     saveActiveProfileId(id);
@@ -433,6 +563,15 @@ export function App() {
       setProfiles((prev) => prev.map((p) => (p.id === updated.id ? updated : p)));
       saveProfile(updated).catch(() => undefined);
     }
+  };
+
+  /** Sound-menu pick for the current player (undefined = each song's own sound). */
+  const handleChangeSoundChoice = (choice: InstrumentId | undefined) => {
+    if (!activeProfile) return;
+    const updated: PlayerProfile = { ...activeProfile, soundChoice: choice };
+    if (choice === undefined) delete updated.soundChoice;
+    setProfiles((prev) => prev.map((p) => (p.id === updated.id ? updated : p)));
+    saveProfile(updated).catch(() => undefined);
   };
 
   const handleSaveProfile = async (profile: PlayerProfile, isNew: boolean) => {
@@ -463,7 +602,7 @@ export function App() {
   }, []);
 
   const handleSongComplete = useCallback(
-    async (finalStats: GameStats) => {
+    async (finalStats: GameStats, results: { time: number; judgment: string }[] = []) => {
       setIsPlaying(false);
       if (!activeSong || !activeProfile || mode === 'listen') return;
 
@@ -498,23 +637,65 @@ export function App() {
         );
       }
 
-      setCompletionModal({ stats: finalStats, isNewRecord, ranked });
+      const songSections = getSongSections(activeSong);
+      const sectionResults =
+        mode === 'arcade' && songSections.length > 1 ? gradeSections(songSections, results) : [];
+      setCompletionModal({ stats: finalStats, isNewRecord, ranked, sections: sectionResults });
     },
     [activeSong, activeProfile, scores, mode, handMode, playDifficulty, tempo, wasAssisted]
   );
 
-  const handleLoopToggle = () => {
-    setWasAssisted(true);
-    if (loopA === null) {
-      setLoopA(Math.max(0, currentTime));
-      setLoopB(null);
-    } else if (loopB === null) {
-      if (currentTime > loopA + 1) setLoopB(currentTime);
-      else setLoopA(null);
+  // ---- Sections during play ----
+  const activeSections = useMemo(
+    () => (activeSong && mode !== 'freeplay' ? getSongSections(activeSong) : []),
+    [activeSong, mode]
+  );
+  // A practice stretch dragged on the progress bar has index -1 (not one of the song's sections)
+  const currentSectionIdx =
+    practice && practice.index >= 0
+      ? practice.index
+      : activeSections.reduce((idx, sec, i) => (currentTime + 0.5 >= sec.start ? i : idx), 0);
+
+  /**
+   * ‹ ›: go straight into practising a section (gold on the progress bar, only its notes, auto-loop,
+   * score back to 0, never a high score). From a whole-song run, ‹ practises the section you're in
+   * if you're more than a few seconds into it (like "previous" on a music player), else the one
+   * before. ⟲ Restart goes back to the whole song.
+   */
+  const sectionTarget = (delta: number): number | null => {
+    if (activeSections.length < 2) return null;
+    let target: number;
+    if (practice && practice.index >= 0) {
+      target = practice.index + delta;
+    } else if (delta < 0) {
+      const cur = activeSections[currentSectionIdx];
+      target = cur && currentTime - cur.start > 3 ? currentSectionIdx : currentSectionIdx - 1;
     } else {
-      setLoopA(null);
-      setLoopB(null);
+      target = currentSectionIdx + 1;
     }
+    return target >= 0 && target < activeSections.length ? target : null;
+  };
+  /** Progress bar tap or handle drag: jump there in the whole song (leaves any practice loop). */
+  const handleSeek = (t: number) => {
+    setPractice(null);
+    setWasAssisted(true); // jumping around makes a run unranked
+    setCurrentTime(t);
+    setSeekTrigger((prev) => ({ time: t, seq: (prev?.seq ?? 0) + 1 }));
+  };
+
+  /** Progress bar drag: loop that stretch like a practice section (run-up, countdown, no score). */
+  const handleLoopStretch = (start: number, end: number) => {
+    audioSynth.unlock();
+    setPractice({ start, end, index: -1 });
+    setIsPlaying(true);
+  };
+
+  const jumpSection = (delta: number) => {
+    const target = sectionTarget(delta);
+    if (target === null) return;
+    audioSynth.unlock();
+    setPractice({ ...activeSections[target], index: target });
+    setIsPlaying(true);
   };
 
   const isHardwareConnected = midiDevices.length > 0;
@@ -579,6 +760,17 @@ export function App() {
             )}
 
             <button
+              className="action-chip sound-chip"
+              onClick={() => setShowSoundModal(true)}
+              title="Sound"
+            >
+              <Music size={18} />
+              {activeProfile?.soundChoice && (
+                <span className="sound-chip-icon">{INSTRUMENTS[activeProfile.soundChoice]?.icon}</span>
+              )}
+            </button>
+
+            <button
               className={`action-chip ${isHardwareConnected ? 'midi-live' : ''}`}
               onClick={() => setShowMidiModal(true)}
               title="MIDI Connection"
@@ -618,6 +810,56 @@ export function App() {
                     : `${activeProfile?.avatar ?? ''} ${INSTRUMENTS[activeInstrument].icon} ${PLAY_DIFFICULTY_INFO[playDifficulty].label} · ${Math.round(tempo * 100)}%`}
               </span>
             </div>
+
+            {/* Where you are in the song: restart, previous section, play/pause, next section */}
+            {mode !== 'freeplay' && (
+              <div className="hud-transport">
+                <button
+                  className="icon-btn hud-btn"
+                  onClick={() => {
+                    // Restart = the whole song from the beginning (also leaves section practice)
+                    setPractice(null);
+                    setCompletionModal(null);
+                    setWasAssisted(false);
+                    setIsPlaying(true);
+                    setRestartSeq((s) => s + 1);
+                  }}
+                  title="Restart"
+                >
+                  <RotateCcw size={22} />
+                </button>
+                {activeSections.length > 1 && (
+                  <button
+                    className="icon-btn hud-btn"
+                    onClick={() => jumpSection(-1)}
+                    disabled={sectionTarget(-1) === null}
+                    aria-label="Previous section"
+                  >
+                    <ChevronLeft size={24} />
+                  </button>
+                )}
+                <button
+                  className="icon-btn hud-btn primary"
+                  onClick={() => {
+                    audioSynth.unlock();
+                    setIsPlaying((p) => !p);
+                  }}
+                  aria-label={isPlaying ? 'Pause' : 'Play'}
+                >
+                  {isPlaying ? <Pause size={22} /> : <Play size={22} fill="currentColor" />}
+                </button>
+                {activeSections.length > 1 && (
+                  <button
+                    className="icon-btn hud-btn"
+                    onClick={() => jumpSection(1)}
+                    disabled={sectionTarget(1) === null}
+                    aria-label="Next section"
+                  >
+                    <ChevronRight size={24} />
+                  </button>
+                )}
+              </div>
+            )}
           </div>
 
           <div className="hud-center">
@@ -672,31 +914,6 @@ export function App() {
                 </div>
 
                 <button
-                  className="icon-btn hud-btn primary"
-                  onClick={() => {
-                    audioSynth.unlock();
-                    setIsPlaying((p) => !p);
-                  }}
-                >
-                  {isPlaying ? <Pause size={22} /> : <Play size={22} fill="currentColor" />}
-                </button>
-
-                <button
-                  className="icon-btn hud-btn"
-                  onClick={() => {
-                    setCompletionModal(null);
-                    setWasAssisted(false);
-                    setLoopA(null);
-                    setLoopB(null);
-                    setIsPlaying(true);
-                    setRestartSeq((s) => s + 1);
-                  }}
-                  title="Restart"
-                >
-                  <RotateCcw size={22} />
-                </button>
-
-                <button
                   className={`icon-btn hud-btn ${showPracticePanel ? 'active' : ''}`}
                   onClick={() => setShowPracticePanel((v) => !v)}
                   title="Practice Controls"
@@ -720,28 +937,14 @@ export function App() {
       {view === 'play' && mode !== 'freeplay' && activeSong && (
         <div className="progress-strip">
           <span className="time-label">{formatDuration(currentTime)}</span>
-          <div className="progress-track-wrap">
-            <input
-              type="range"
-              className="progress-slider"
-              min={0}
-              max={Math.max(1, duration)}
-              step={0.1}
-              value={Math.min(currentTime, duration)}
-              onChange={(e) => {
-                const t = parseFloat(e.target.value);
-                setWasAssisted(true);
-                setCurrentTime(t);
-                setSeekTrigger((prev) => ({ time: t, seq: (prev?.seq ?? 0) + 1 }));
-              }}
-            />
-            {loopA !== null && duration > 0 && (
-              <div className="loop-pin" style={{ left: `${(loopA / duration) * 100}%` }} />
-            )}
-            {loopB !== null && duration > 0 && (
-              <div className="loop-pin" style={{ left: `${(loopB / duration) * 100}%` }} />
-            )}
-          </div>
+          <ProgressBar
+            currentTime={currentTime}
+            duration={duration}
+            sections={activeSections}
+            practice={practice}
+            onSeek={handleSeek}
+            onLoop={handleLoopStretch}
+          />
           <span className="time-label">
             {isWaiting ? 'WAIT' : formatDuration(duration)}
           </span>
@@ -762,6 +965,8 @@ export function App() {
             playDifficulty={playDifficulty}
             instrumentOverrides={instrumentOverrides}
             onChangeSongInstrument={handleChangeSongInstrument}
+            playerSound={activeProfile?.soundChoice}
+            onOpenSoundMenu={() => setShowSoundModal(true)}
             toast={toast}
             onDismissToast={() => setToast(null)}
             onChangePlayDifficulty={handleChangePlayDifficulty}
@@ -773,7 +978,6 @@ export function App() {
             onUpdateSong={handleUpdateSong}
             onDeleteSong={handleDeleteSong}
             onClearImportedSongs={handleClearImportedSongs}
-            onUpdateSplitPoint={handleUpdateSplitPoint}
           />
         ) : (
           <div className="stage-wrapper">
@@ -787,8 +991,7 @@ export function App() {
               isPlaying={isPlaying}
               seekTrigger={seekTrigger}
               restartSeq={restartSeq}
-              loopA={loopA}
-              loopB={loopB}
+              practiceRange={practice}
               settings={settings}
               onTimeUpdate={handleTimeUpdate}
               onStatsUpdate={setStats}
@@ -830,37 +1033,19 @@ export function App() {
                   </div>
                 </div>
 
-                {isAdmin && activeSong?.singleTrack && (
-                  <div className="popover-row">
-                    <label>
-                      Split · <strong>{midiToName(activeSong.splitPoint ?? 60)}</strong>
-                    </label>
-                    <input
-                      type="range"
-                      min={48}
-                      max={72}
-                      value={activeSong.splitPoint ?? 60}
-                      onChange={(e) =>
-                        handleUpdateSplitPoint(activeSong, parseInt(e.target.value, 10))
-                      }
-                    />
-                  </div>
-                )}
-
                 <div className="popover-grid-btns">
-                  <button
-                    className={`pill-toggle ${loopA !== null ? 'active' : ''}`}
-                    onClick={handleLoopToggle}
-                  >
-                    <Repeat size={14} />
-                    {loopA === null ? 'Loop A' : loopB === null ? 'Loop B' : 'Clear A–B'}
-                  </button>
-
                   <button
                     className={`pill-toggle ${settings.metronome ? 'active' : ''}`}
                     onClick={() => updateSettings({ metronome: !settings.metronome })}
                   >
                     Click: {settings.metronome ? 'ON' : 'OFF'}
+                  </button>
+
+                  <button
+                    className={`pill-toggle ${settings.countIn !== false ? 'active' : ''}`}
+                    onClick={() => updateSettings({ countIn: settings.countIn === false })}
+                  >
+                    Count-In: {settings.countIn !== false ? 'ON' : 'OFF'}
                   </button>
 
                   <button
@@ -870,21 +1055,19 @@ export function App() {
                     Labels: {settings.showNoteLabels ? 'ON' : 'OFF'}
                   </button>
 
-                  <button
-                    className={`pill-toggle ${(settings.noteColorMode ?? 'auto') === 'rainbow' ? 'active' : ''}`}
-                    onClick={() => {
-                      const cur = settings.noteColorMode ?? 'auto';
-                      const next = cur === 'auto' ? 'rainbow' : cur === 'rainbow' ? 'hands' : 'auto';
-                      updateSettings({ noteColorMode: next });
-                    }}
-                  >
-                    Colors:{' '}
-                    {(settings.noteColorMode ?? 'auto') === 'auto'
-                      ? 'Auto'
-                      : settings.noteColorMode === 'rainbow'
-                        ? 'Rainbow'
-                        : 'Hands'}
-                  </button>
+                  {(() => {
+                    // Always shows what you're seeing. Until tapped it follows the difficulty
+                    // (By Note on Easy, By Hand otherwise); after a tap it keeps the player's choice.
+                    const byNote = shouldUseRainbow(settings.noteColorMode, playDifficulty, mode);
+                    return (
+                      <button
+                        className="pill-toggle"
+                        onClick={() => updateSettings({ noteColorMode: byNote ? 'hands' : 'rainbow' })}
+                      >
+                        Colors: {byNote ? 'By Note' : 'By Hand'}
+                      </button>
+                    );
+                  })()}
                 </div>
               </div>
             )}
@@ -938,6 +1121,69 @@ export function App() {
                     </div>
                   )}
 
+                  {/* How each section went (tap one to practise it), and one gentle nudge at most */}
+                  {completionModal.sections.length > 1 &&
+                    (() => {
+                      const secs = completionModal.sections;
+                      const weakest = secs
+                        .filter((r) => r.notes >= 3)
+                        .reduce<SectionResult | null>((w, r) => (!w || r.accuracy < w.accuracy ? r : w), null);
+                      const practise = (r: SectionResult) => {
+                        setCompletionModal(null);
+                        handlePlaySong(activeSong, mode, { ...r.section, index: r.index });
+                      };
+                      return (
+                        <div className="results-sections">
+                          <div className="results-section-strip">
+                            {secs.map((r) => (
+                              <button
+                                key={r.index}
+                                className={`section-block grade-${r.grade}`}
+                                style={{ flexGrow: r.section.end - r.section.start }}
+                                onClick={() => practise(r)}
+                                aria-label={`Section ${r.index + 1}: ${r.accuracy}%`}
+                                title={`${r.accuracy}%`}
+                              >
+                                {r.index + 1}
+                              </button>
+                            ))}
+                          </div>
+                          {weakest && weakest.grade !== 'good' && (
+                            <button className="btn-secondary results-retry" onClick={() => practise(weakest)}>
+                              <RotateCcw size={14} /> Try section {weakest.index + 1} again
+                            </button>
+                          )}
+                        </div>
+                      );
+                    })()}
+
+                  {/* Timing: average early/late as a dot on a line; Short/Long counts only if any */}
+                  {mode === 'arcade' &&
+                    (completionModal.stats.timedHits ?? 0) >= 5 &&
+                    (() => {
+                      const st = completionModal.stats;
+                      const avgMs = (st.timingSumMs ?? 0) / Math.max(1, st.timedHits ?? 1);
+                      const pos = Math.max(-1, Math.min(1, avgMs / 120)); // full scale = 120 ms either way
+                      return (
+                        <div className="timing-summary">
+                          <div className="timing-meter" title={`${Math.round(avgMs)} ms`}>
+                            <span>Early</span>
+                            <div className="timing-line">
+                              <i className="timing-center" />
+                              <i className="timing-dot" style={{ left: `${50 + pos * 50}%` }} />
+                            </div>
+                            <span>Late</span>
+                          </div>
+                          {((st.short ?? 0) > 0 || (st.long ?? 0) > 0) && (
+                            <div className="timing-holds">
+                              {(st.short ?? 0) > 0 && <span>Short {st.short}</span>}
+                              {(st.long ?? 0) > 0 && <span>Long {st.long}</span>}
+                            </div>
+                          )}
+                        </div>
+                      );
+                    })()}
+
                   {scores.filter((s) => s.songId === activeSong.id).length > 0 && (
                     <div className="spotlight-lb">
                       {scores
@@ -965,8 +1211,6 @@ export function App() {
                       onClick={() => {
                         setCompletionModal(null);
                         setWasAssisted(false);
-                        setLoopA(null);
-                        setLoopB(null);
                         setIsPlaying(true);
                         setRestartSeq((s) => s + 1);
                       }}
@@ -991,6 +1235,18 @@ export function App() {
           settings={settings}
           onUpdateSettings={updateSettings}
           onClose={() => setShowMidiModal(false)}
+        />
+      )}
+
+      {showSoundModal && activeProfile && (
+        <SoundModal
+          player={activeProfile}
+          choice={activeProfile.soundChoice}
+          onChoose={handleChangeSoundChoice}
+          pianoConnected={isHardwareConnected}
+          settings={settings}
+          onUpdateSettings={updateSettings}
+          onClose={() => setShowSoundModal(false)}
         />
       )}
 

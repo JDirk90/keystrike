@@ -1098,18 +1098,6 @@ body,
   padding: 0 8px;
 }
 
-.split-control {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-  font-size: 0.8rem;
-}
-
-.split-control input[type='range'] {
-  width: 100%;
-  accent-color: var(--crimson);
-}
-
 .empty-state {
   text-align: center;
   padding: 40px 20px;
@@ -1358,16 +1346,6 @@ body,
   accent-color: var(--crimson);
   cursor: pointer;
   height: 5px;
-}
-
-.loop-pin {
-  position: absolute;
-  top: 50%;
-  width: 4px;
-  height: 12px;
-  background: var(--gold);
-  transform: translate(-50%, -50%);
-  pointer-events: none;
 }
 
 /* STAGE CANVAS */
@@ -2252,9 +2230,15 @@ body,
   text-align: right;
 }
 
+.inst-select optgroup,
 .inst-select option {
   background: var(--panel);
   color: var(--ink);
+}
+
+.inst-select optgroup {
+  color: var(--muted);
+  font-style: normal;
 }
 
 .roland-tone-test {
@@ -2322,4 +2306,433 @@ body,
 
 .tier-count.cleared {
   color: var(--gold);
+}
+
+/* SOUND MENU (🎵 in the top bar) */
+.sound-chip {
+  padding: 0 10px;
+}
+
+.sound-chip-icon {
+  font-size: 1.1rem;
+  line-height: 1;
+}
+
+.sound-modal {
+  max-width: 660px;
+}
+
+.sound-player-tag {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin-left: 8px;
+  font-family: var(--font-body);
+  font-size: 0.86rem;
+  font-weight: 700;
+  opacity: 0.85;
+}
+
+.sound-player-tag .mini-avatar {
+  width: 24px;
+  height: 24px;
+  font-size: 0.95rem;
+}
+
+.sound-group {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.sound-group-head {
+  font-family: var(--font-display);
+  font-size: 0.92rem;
+  font-weight: 800;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+
+.sound-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(104px, 1fr));
+  gap: 8px;
+}
+
+.sound-tile {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-height: 86px;
+  padding: 10px 6px;
+  border: 2px solid var(--border);
+  background: var(--panel-alt);
+  color: var(--ink);
+  font-family: var(--font-body);
+  cursor: pointer;
+  transition: transform 0.1s ease, border-color 0.12s ease, box-shadow 0.12s ease;
+}
+
+.sound-tile:hover {
+  border-color: var(--ink);
+  transform: translate(-1px, -1px);
+  box-shadow: 3px 3px 0 var(--crimson);
+}
+
+.sound-tile:active {
+  transform: translate(1px, 1px);
+  box-shadow: none;
+}
+
+.sound-tile.active {
+  border-color: var(--crimson);
+  background: var(--panel-hover);
+  box-shadow: 3px 3px 0 var(--crimson);
+}
+
+.sound-tile-icon {
+  font-size: 1.9rem;
+  line-height: 1;
+}
+
+.sound-tile-label {
+  font-size: 0.8rem;
+  font-weight: 700;
+  text-align: center;
+  line-height: 1.15;
+}
+
+.sound-tile-wide {
+  flex-direction: row;
+  justify-content: flex-start;
+  gap: 12px;
+  min-height: 56px;
+  padding: 8px 14px;
+}
+
+.sound-tile-wide .sound-tile-label {
+  font-family: var(--font-display);
+  font-size: 1.05rem;
+  font-weight: 800;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+
+.sound-tile-check {
+  margin-left: auto;
+  color: var(--crimson);
+}
+
+.sound-volume-row {
+  cursor: default;
+}
+
+.sound-volume-row input[type='range'] {
+  width: 45%;
+  accent-color: var(--crimson);
+}
+
+/* Song screen: the Sound card opens the Sound menu */
+.sound-card {
+  width: 100%;
+  color: var(--ink);
+  font-family: var(--font-body);
+  text-align: left;
+  cursor: pointer;
+}
+
+.sound-card:hover {
+  border-color: var(--ink);
+}
+
+/* SONG LIST: folding sections */
+.tier-ribbon.foldable {
+  cursor: pointer;
+  user-select: none;
+}
+
+.tier-ribbon.foldable:hover .tier-title,
+.tier-ribbon.foldable:hover .fold-chevron {
+  color: var(--crimson);
+}
+
+.fold-chevron {
+  flex-shrink: 0;
+  color: var(--muted);
+  transition: transform 0.15s ease, color 0.12s ease;
+}
+
+.tier-block.folded .fold-chevron {
+  transform: rotate(-90deg);
+}
+
+.icon-btn:disabled,
+.icon-btn:disabled:hover {
+  opacity: 0.35;
+  cursor: default;
+  border-color: var(--border);
+  background: var(--panel-alt);
+  transform: none;
+}
+
+/* PACK COLOURS: safety net so any pack.txt colour shows in both themes.
+   Pack colours only tint (banner band, swatch, song-row edge), so text is never at risk; the risk is a
+   colour vanishing into the background. Using perceived brightness (OKLCH lightness, 0 = black, 1 = white):
+   dark theme lifts anything darker than 0.55, light theme deepens anything paler than 0.70.
+   Hue and colourfulness stay; colours already in range are untouched. Browsers without this colour
+   syntax just use the colour as written. */
+.pack-tint-bg {
+  background: var(--pack-color);
+}
+
+.song-row.pack-accent {
+  border-left-color: color-mix(in srgb, var(--pack-color) 53%, transparent);
+}
+
+@supports (color: oklch(from red l c h)) {
+  :root:not([data-theme='studio']) .pack-tint-bg {
+    background: oklch(from var(--pack-color) max(l, 0.55) c h);
+  }
+
+  [data-theme='studio'] .pack-tint-bg {
+    background: oklch(from var(--pack-color) min(l, 0.70) c h);
+  }
+
+  :root:not([data-theme='studio']) .song-row.pack-accent {
+    border-left-color: color-mix(in srgb, oklch(from var(--pack-color) max(l, 0.55) c h) 53%, transparent);
+  }
+
+  [data-theme='studio'] .song-row.pack-accent {
+    border-left-color: color-mix(in srgb, oklch(from var(--pack-color) min(l, 0.70) c h) 53%, transparent);
+  }
+}
+
+/* SECTIONS: song-screen strip, in-play jumper, progress-bar marks */
+.section-strip {
+  grid-column: 1 / -1; /* full width, under Play, Wait and Listen */
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  height: 38px;
+}
+
+.section-strip-label {
+  flex-shrink: 0;
+  margin-right: 6px;
+  font-family: var(--font-display);
+  font-size: 1.05rem;
+  font-weight: 800;
+  font-style: italic;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+
+.section-block {
+  flex-basis: 0;
+  align-self: stretch;
+  min-width: 40px;
+  border: 2px solid var(--border);
+  background: var(--panel-alt);
+  color: var(--muted);
+  font-family: var(--font-display);
+  font-size: 1.1rem;
+  font-weight: 800;
+  cursor: pointer;
+  transition: border-color 0.12s ease, background 0.12s ease, color 0.12s ease;
+}
+
+.section-block:hover {
+  border-color: var(--ink);
+  color: var(--ink);
+}
+
+.section-block.active {
+  border-color: var(--crimson);
+  background: var(--crimson);
+  color: #fff;
+}
+
+.section-tick {
+  position: absolute;
+  top: 50%;
+  width: 2px;
+  height: 10px;
+  background: var(--muted);
+  opacity: 0.6;
+  transform: translate(-50%, -50%);
+  pointer-events: none;
+}
+
+.practice-band {
+  position: absolute;
+  top: 50%;
+  height: 13px;
+  background: var(--gold);
+  opacity: 0.35;
+  transform: translateY(-50%);
+  pointer-events: none;
+}
+
+/* Top-left transport: restart, previous section, play/pause, next section */
+.hud-transport {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+  margin-left: 4px;
+}
+
+/* PROGRESS BAR: tap to jump, drag the handle to scrub, drag elsewhere to loop a stretch */
+.progress-bar {
+  position: relative;
+  flex: 1;
+  height: 26px; /* generous touch area around a thin track */
+  cursor: pointer;
+  touch-action: none;
+  outline: none;
+}
+
+.progress-bar-track,
+.progress-bar-fill {
+  position: absolute;
+  left: 0;
+  top: 50%;
+  height: 5px;
+  transform: translateY(-50%);
+  border-radius: 3px;
+  pointer-events: none;
+}
+
+.progress-bar-track {
+  right: 0;
+  background: var(--border);
+}
+
+.progress-bar-fill {
+  background: var(--crimson);
+}
+
+.progress-bar-handle {
+  position: absolute;
+  top: 50%;
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  background: var(--crimson);
+  box-shadow: 0 0 0 2px var(--panel);
+  transform: translate(-50%, -50%);
+  pointer-events: none;
+}
+
+.progress-bar:focus-visible .progress-bar-handle {
+  box-shadow: 0 0 0 2px var(--panel), 0 0 0 4px var(--ink);
+}
+
+.practice-band.selecting {
+  opacity: 0.5;
+}
+
+/* END-OF-SONG: sections coloured by how they went, gentle retry, timing dot */
+.results-sections {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-top: 4px;
+}
+
+.results-section-strip {
+  display: flex;
+  gap: 5px;
+  height: 36px;
+}
+
+.section-block.grade-good {
+  border-color: var(--green);
+  background: color-mix(in srgb, var(--green) 22%, var(--panel-alt));
+  color: var(--ink);
+}
+
+.section-block.grade-ok {
+  border-color: var(--gold);
+  background: color-mix(in srgb, var(--gold) 22%, var(--panel-alt));
+  color: var(--ink);
+}
+
+.section-block.grade-rough {
+  border-color: var(--crimson);
+  background: color-mix(in srgb, var(--crimson) 22%, var(--panel-alt));
+  color: var(--ink);
+}
+
+.results-retry {
+  align-self: center;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 34px;
+  padding: 0 14px;
+  font-size: 0.86rem;
+}
+
+.timing-summary {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  margin-top: 4px;
+}
+
+.timing-meter {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  max-width: 300px;
+  font-family: var(--font-display);
+  font-size: 0.82rem;
+  font-weight: 800;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+
+.timing-line {
+  position: relative;
+  flex: 1;
+  height: 4px;
+  border-radius: 2px;
+  background: var(--border);
+}
+
+.timing-center {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 2px;
+  height: 12px;
+  background: var(--muted);
+  transform: translate(-50%, -50%);
+}
+
+.timing-dot {
+  position: absolute;
+  top: 50%;
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  background: var(--ink);
+  transform: translate(-50%, -50%);
+}
+
+.timing-holds {
+  display: flex;
+  gap: 12px;
+  font-size: 0.8rem;
+  font-weight: 700;
+  color: var(--muted);
 }

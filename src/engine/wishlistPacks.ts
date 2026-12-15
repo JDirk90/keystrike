@@ -1,3 +1,5 @@
+import type { SongData } from '../types';
+
 export interface ThemePackMeta {
   name: string;
   icon: string;
@@ -144,25 +146,110 @@ export const THEME_PACKS: ThemePackMeta[] = [
 
 export const ALL_PACK_NAMES = [...THEME_PACKS.map((p) => p.name), 'Custom Songs'];
 
+// ---- Pack settings files (pack.txt in a pack folder) ----
+
+/** What a pack.txt can set. The pack's name always comes from its folder. */
+export interface PackSettings {
+  icon?: string;
+  color?: string;
+  artist?: string;
+}
+
+/** Settings read from pack.txt files, by lower-case pack name. Set by the app at start-up and after imports. */
+let packSettings: Record<string, PackSettings> = {};
+export function setPackSettings(map: Record<string, PackSettings>) {
+  packSettings = map;
+}
+export const packSettingsKey = (packName: string) => packName.trim().toLowerCase();
+
+/** Colours for packs with no pack.txt colour, picked from the name so each pack looks different. */
+const AUTO_PACK_COLORS = [
+  '#e60028', '#00b4d8', '#10b981', '#f59e0b', '#a855f7', '#ec4899',
+  '#3b82f6', '#f97316', '#84cc16', '#14b8a6', '#f43f5e', '#6366f1',
+];
+function autoPackColor(name: string): string {
+  let h = 0;
+  for (const ch of name.toLowerCase()) h = (h * 31 + (ch.codePointAt(0) ?? 0)) >>> 0;
+  return AUTO_PACK_COLORS[h % AUTO_PACK_COLORS.length];
+}
+
+/** Icon, colour and artist for a pack: pack.txt settings, then the built-in pack, then defaults. */
 export function getPackMeta(packName: string): ThemePackMeta {
-  return (
-    THEME_PACKS.find((p) => p.name.toLowerCase() === packName.toLowerCase()) ?? {
-      name: packName || 'Custom Songs',
-      icon: '🎹',
-      color: '#64748b',
-      keywords: [],
-    }
-  );
+  const name = packName || 'Custom Songs';
+  const builtIn = THEME_PACKS.find((p) => p.name.toLowerCase() === name.toLowerCase());
+  const base: ThemePackMeta =
+    builtIn ??
+    (name === 'Custom Songs'
+      ? { name, icon: '🎹', color: '#64748b', keywords: [] }
+      : { name, icon: '🎵', color: autoPackColor(name), keywords: [] });
+  const custom = packSettings[packSettingsKey(name)];
+  if (!custom) return base;
+  return {
+    ...base,
+    icon: custom.icon || base.icon,
+    color: custom.color || base.color,
+    defaultArtist: custom.artist || base.defaultArtist,
+  };
 }
 
 /**
- * Auto-detects the matching Wishlist Theme Pack & suggested artist from a subfolder name
- * (e.g. `Converted Songs/Frozen/Let It Go.mid`) or from the song title/filename.
+ * The artist to show for a song. Songs whose artist is only a placeholder ("Imported MIDI", or a
+ * built-in pack's default) show their pack's artist instead, so a pack.txt "artist:" line fills them in.
+ */
+export function displayArtist(song: Pick<SongData, 'artist' | 'pack'>): string {
+  const builtInDefault = THEME_PACKS.find(
+    (p) => p.name.toLowerCase() === (song.pack || '').toLowerCase()
+  )?.defaultArtist;
+  const isPlaceholder =
+    !song.artist || song.artist === 'Imported MIDI' || song.artist === builtInDefault;
+  if (!isPlaceholder) return song.artist;
+  return getPackMeta(song.pack || 'Custom Songs').defaultArtist || song.artist || 'Imported MIDI';
+}
+
+/**
+ * Reads a pack.txt. One setting per line, e.g.
+ *   icon: 🧊
+ *   color: #38bdf8
+ *   artist: Freezepop
+ * Unknown lines and bad values are skipped, so a typo only loses that one line.
+ */
+export function parsePackTxt(text: string): PackSettings {
+  const out: PackSettings = {};
+  for (const raw of text.replace(/^\uFEFF/, '').split(/\r?\n/)) {
+    const m = raw.match(/^\s*([A-Za-z]+)\s*[:=]\s*(.*?)\s*$/);
+    if (!m || !m[2]) continue;
+    const key = m[1].toLowerCase();
+    const value = m[2];
+    if (key === 'icon' || key === 'emoji') {
+      out.icon = value.split(/\s+/)[0].slice(0, 16);
+    } else if (key === 'color' || key === 'colour') {
+      const hex = value.replace(/^#?/, '#');
+      if (/^#([0-9a-f]{3}|[0-9a-f]{6})$/i.test(hex)) out.color = hex;
+      else if (/^[a-z]+$/i.test(value) && (typeof CSS === 'undefined' || CSS.supports('color', value)))
+        out.color = value.toLowerCase();
+    } else if (key === 'artist') {
+      out.artist = value.slice(0, 80);
+    }
+  }
+  return out;
+}
+
+/**
+ * Works out a song's pack and suggested artist.
+ *
+ * From a folder (e.g. `Converted Songs/Freezepop/Super Sprode.mid`): the folder name is the
+ * player's explicit choice. It joins an existing pack only when it names that pack, exactly or as
+ * whole words ("Zelda - Across Hyrule" = "Zelda: Across Hyrule", "Christmas Songs" = Christmas).
+ * Otherwise the folder name becomes a new pack. Song keywords are NOT used for folders: they used
+ * to send "Freezepop" to KPop Demon Hunters (its keyword "free") and "Zelda - Breath of the Wild"
+ * to Zelda: Across Hyrule (its keyword "zelda").
+ *
+ * Without a folder: the title/filename is matched against each pack's song keywords.
  */
 export function detectSongPack(
   titleOrFilename: string,
   folderHint?: string
-): { pack: string; suggestedArtist?: string } {
+): { pack: string; suggestedArtist?: string; fromFolder?: boolean } {
   const norm = (s: string) =>
     s
       .toLowerCase()
@@ -171,34 +258,18 @@ export function detectSongPack(
       .replace(/\s+/g, ' ')
       .trim();
 
-  // 1. Check subfolder name first (exact match before longest substring match so
-  //    "Nightmare Before Christmas" never matches "Christmas"!)
-  if (folderHint) {
+  // 1. Folder name
+  if (folderHint && folderHint.trim()) {
     const fNorm = norm(folderHint);
-    for (const p of THEME_PACKS) {
-      if (fNorm === norm(p.name)) {
-        return { pack: p.name, suggestedArtist: p.defaultArtist };
-      }
-    }
-    let bestFolderMatch: { pack: ThemePackMeta; len: number } | null = null;
+    let best: ThemePackMeta | null = null;
     for (const p of THEME_PACKS) {
       const pNorm = norm(p.name);
-      if (fNorm.includes(pNorm) || pNorm.includes(fNorm)) {
-        if (!bestFolderMatch || pNorm.length > bestFolderMatch.len) {
-          bestFolderMatch = { pack: p, len: pNorm.length };
-        }
-      }
-      for (const kw of p.keywords) {
-        const kwNorm = norm(kw);
-        if (fNorm.includes(kwNorm) && (!bestFolderMatch || kwNorm.length > bestFolderMatch.len)) {
-          bestFolderMatch = { pack: p, len: kwNorm.length };
-        }
-      }
+      if (fNorm === pNorm) return { pack: p.name, suggestedArtist: p.defaultArtist, fromFolder: true };
+      const asWords = new RegExp(`(^| )${pNorm.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}( |$)`);
+      if (asWords.test(fNorm) && (!best || pNorm.length > norm(best.name).length)) best = p;
     }
-    if (bestFolderMatch) {
-      return { pack: bestFolderMatch.pack.name, suggestedArtist: bestFolderMatch.pack.defaultArtist };
-    }
-    return { pack: folderHint.trim() };
+    if (best) return { pack: best.name, suggestedArtist: best.defaultArtist, fromFolder: true };
+    return { pack: folderHint.trim(), fromFolder: true };
   }
 
   // 2. Match filename/title against wishlist keywords (prefer longer/more specific keywords first)

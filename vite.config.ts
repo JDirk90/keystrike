@@ -6,6 +6,14 @@ import basicSsl from '@vitejs/plugin-basic-ssl';
 
 const SONG_EXTS = new Set(['.mid', '.midi', '.musicxml', '.xml', '.mxl']);
 
+/** A pack folder's settings file (icon, colour, artist). */
+const PACK_SETTINGS_FILE = 'pack.txt';
+
+interface DiscoveredPackFile {
+  folder: string;
+  relPath: string;
+}
+
 interface DiscoveredSongFile {
   name: string;
   relPath: string;
@@ -14,11 +22,15 @@ interface DiscoveredSongFile {
   modifiedAt: number;
 }
 
-function scanConvertedSongs(rootDir: string): DiscoveredSongFile[] {
+function scanConvertedSongs(rootDir: string): {
+  files: DiscoveredSongFile[];
+  packFiles: DiscoveredPackFile[];
+} {
   const results: DiscoveredSongFile[] = [];
+  const packFiles: DiscoveredPackFile[] = [];
   if (!fs.existsSync(rootDir)) {
     fs.mkdirSync(rootDir, { recursive: true });
-    return results;
+    return { files: results, packFiles };
   }
 
   const walk = (dir: string, folderHint?: string) => {
@@ -27,6 +39,8 @@ function scanConvertedSongs(rootDir: string): DiscoveredSongFile[] {
       if (entry.isDirectory()) {
         // Scan up to 2 levels deep; top-level folder name becomes the Theme Pack hint!
         walk(full, folderHint ?? entry.name);
+      } else if (entry.isFile() && folderHint && entry.name.toLowerCase() === PACK_SETTINGS_FILE) {
+        packFiles.push({ folder: folderHint, relPath: path.relative(rootDir, full).replace(/\\/g, '/') });
       } else if (entry.isFile() && SONG_EXTS.has(path.extname(entry.name).toLowerCase())) {
         const stat = fs.statSync(full);
         const relPath = path.relative(rootDir, full).replace(/\\/g, '/');
@@ -42,7 +56,7 @@ function scanConvertedSongs(rootDir: string): DiscoveredSongFile[] {
   };
 
   walk(rootDir);
-  return results.sort((a, b) => b.modifiedAt - a.modifiedAt);
+  return { files: results.sort((a, b) => b.modifiedAt - a.modifiedAt), packFiles };
 }
 
 function convertedSongsSyncPlugin(): Plugin {
@@ -55,9 +69,9 @@ function convertedSongsSyncPlugin(): Plugin {
         const url = req.url || '';
         if (url === '/api/converted-songs' || url === '/api/converted-songs/') {
           try {
-            const files = scanConvertedSongs(folderPath);
+            const { files, packFiles } = scanConvertedSongs(folderPath);
             res.setHeader('Content-Type', 'application/json');
-            res.end(JSON.stringify({ files }));
+            res.end(JSON.stringify({ files, packFiles }));
           } catch (err) {
             res.statusCode = 500;
             res.end(JSON.stringify({ error: String(err) }));
@@ -71,7 +85,10 @@ function convertedSongsSyncPlugin(): Plugin {
           // Prevent any directory traversal outside Converted Songs
           if (
             !resolved.startsWith(folderPath + path.sep) ||
-            !SONG_EXTS.has(path.extname(resolved).toLowerCase()) ||
+            !(
+              SONG_EXTS.has(path.extname(resolved).toLowerCase()) ||
+              path.basename(resolved).toLowerCase() === PACK_SETTINGS_FILE
+            ) ||
             !fs.existsSync(resolved)
           ) {
             res.statusCode = 404;

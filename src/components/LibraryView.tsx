@@ -1,5 +1,8 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
+  ChevronDown,
+  ChevronsDownUp,
+  ChevronsUpDown,
   FolderSync,
   GraduationCap,
   Headphones,
@@ -20,18 +23,22 @@ import type {
   PlayerProfile,
   SongData,
 } from '../types';
-import { formatDuration, midiToName } from '../engine/musicUtils';
+import { formatDuration } from '../engine/musicUtils';
+import { loadFoldedSections, saveFoldedSections } from '../storage/db';
+import { getSongSections, type PracticeSection } from '../engine/sections';
 import {
   analyzeSongIntensity,
   PLAY_DIFFICULTY_INFO,
   TIER_NAMES,
 } from '../engine/difficultyEngine';
 import {
+  INSTRUMENT_GROUPS,
   INSTRUMENT_LIST,
   INSTRUMENTS,
+  resolvePlayerInstrument,
   suggestAutoInstrument,
 } from '../engine/instruments';
-import { ALL_PACK_NAMES, getPackMeta, THEME_PACKS } from '../engine/wishlistPacks';
+import { ALL_PACK_NAMES, displayArtist, getPackMeta, THEME_PACKS } from '../engine/wishlistPacks';
 
 interface LibraryViewProps {
   songs: SongData[];
@@ -45,10 +52,14 @@ interface LibraryViewProps {
   playDifficulty: PlayDifficulty;
   instrumentOverrides: Record<string, InstrumentId>;
   onChangeSongInstrument: (songId: string, instrument: InstrumentId | 'auto') => void;
+  /** Current player's Sound-menu pick (undefined = each song's own sound) */
+  playerSound?: InstrumentId;
+  onOpenSoundMenu: () => void;
   toast: { ok: boolean; text: string } | null;
   onDismissToast: () => void;
   onChangePlayDifficulty: (diff: PlayDifficulty) => void;
-  onPlaySong: (song: SongData, mode: GameMode) => void;
+  /** section: practise just that section (loops, never scored) */
+  onPlaySong: (song: SongData, mode: GameMode, section?: PracticeSection | null) => void;
   onDropFiles: (files: FileList) => void;
   onTriggerImport: () => void;
   onSyncPc?: () => void;
@@ -56,10 +67,17 @@ interface LibraryViewProps {
   onUpdateSong: (song: SongData) => void;
   onDeleteSong: (id: string) => void;
   onClearImportedSongs: () => void;
-  onUpdateSplitPoint: (song: SongData, splitPoint: number) => void;
 }
 
 const DIFFICULTIES: PlayDifficulty[] = ['easy', 'medium', 'hard', 'expert'];
+
+/** Hands a pack colour to the stylesheet, which keeps it visible in both themes (see "pack-tint" in index.css). */
+const packColorVar = (color: string) => ({ '--pack-color': color }) as React.CSSProperties;
+
+/** A–Z the way people expect: ignores case and a leading "The", "A" or "An"; numbers in order. */
+const sortKey = (text: string) => text.trim().replace(/^(the|a|an)\s+/i, '');
+const compareAZ = (a: string, b: string) =>
+  sortKey(a).localeCompare(sortKey(b), undefined, { sensitivity: 'base', numeric: true });
 
 function getTierBand(tier: number): string {
   if (tier <= 2) return 't-low';
@@ -81,6 +99,8 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
   playDifficulty,
   instrumentOverrides,
   onChangeSongInstrument,
+  playerSound,
+  onOpenSoundMenu,
   toast,
   onDismissToast,
   onChangePlayDifficulty,
@@ -92,7 +112,6 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
   onUpdateSong,
   onDeleteSong,
   onClearImportedSongs,
-  onUpdateSplitPoint,
 }) => {
   const [searchQuery, setSearchQuery] = useState('');
   const [showOptions, setShowOptions] = useState(false);
@@ -111,7 +130,7 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
       if (!q) return true;
       return (
         s.title.toLowerCase().includes(q) ||
-        s.artist.toLowerCase().includes(q) ||
+        displayArtist(s).toLowerCase().includes(q) ||
         (s.pack || '').toLowerCase().includes(q)
       );
     });
@@ -176,9 +195,7 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
           )
           .map(([packName, list]) => ({
             packName,
-            songs: list.sort(
-              (a, b) => (a.intensityMetrics?.rawScore ?? 0) - (b.intensityMetrics?.rawScore ?? 0)
-            ),
+            songs: list.sort((a, b) => compareAZ(a.title, b.title)),
           }));
         const count = packs.reduce((sum, p) => sum + p.songs.length, 0);
         return { tier, count, packs };
@@ -194,17 +211,61 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
       byPack.get(pack)!.push(s);
     }
 
-    const packOrder = new Map(THEME_PACKS.map((p, idx) => [p.name, idx]));
+    // Packs A–Z, with the Custom Songs catch-all last; inside a pack: easiest tier first, then A–Z
+    const isCustom = (name: string) => name === 'Custom Songs';
     return Array.from(byPack.entries())
-      .sort(
-        ([a], [b]) =>
-          (packOrder.get(a) ?? 999) - (packOrder.get(b) ?? 999) || a.localeCompare(b)
-      )
+      .sort(([a], [b]) => Number(isCustom(a)) - Number(isCustom(b)) || compareAZ(a, b))
       .map(([packName, list]) => ({
         packName,
-        songs: list.sort((a, b) => getTier(a) - getTier(b) || a.title.localeCompare(b.title)),
+        songs: list.sort((a, b) => getTier(a) - getTier(b) || compareAZ(a.title, b.title)),
       }));
   }, [filteredSongs]);
+
+  // Pack list for the song settings: built-in packs plus every pack already in the library
+  // (e.g. a "Freezepop" folder pack), A–Z with Custom Songs last
+  const packChoices = useMemo(() => {
+    const names = new Set([...ALL_PACK_NAMES, ...songs.map((s) => s.pack || 'Custom Songs')]);
+    const isCustom = (n: string) => n === 'Custom Songs';
+    return [...names].sort((a, b) => Number(isCustom(a)) - Number(isCustom(b)) || compareAZ(a, b));
+  }, [songs]);
+
+  // ---- Folding sections (tap a tier/pack header; Fold all / Unfold all buttons) ----
+  const [folded, setFolded] = useState<Set<string>>(() => loadFoldedSections());
+  const searching = searchQuery.trim().length > 0;
+  const sectionKeys = useMemo(
+    () =>
+      groupBy === 'tier'
+        ? tierGroups.map((g) => `tier:${g.tier}`)
+        : packGroups.map((g) => `pack:${g.packName}`),
+    [groupBy, tierGroups, packGroups]
+  );
+  const updateFolded = (change: (next: Set<string>) => void) => {
+    const next = new Set(folded);
+    change(next);
+    setFolded(next);
+    saveFoldedSections(next);
+  };
+  // While searching, every section stays open so no match is hidden
+  const isFolded = (key: string) => !searching && folded.has(key);
+  const toggleFold = (key: string) =>
+    updateFolded((next) => (next.has(key) ? next.delete(key) : next.add(key)));
+  const foldAll = () => updateFolded((next) => sectionKeys.forEach((k) => next.add(k)));
+  const unfoldAll = () => updateFolded((next) => sectionKeys.forEach((k) => next.delete(k)));
+  const allFolded = sectionKeys.length > 0 && sectionKeys.every((k) => folded.has(k));
+  const noneFolded = sectionKeys.every((k) => !folded.has(k));
+
+  const renderRibbonProps = (key: string) => ({
+    role: 'button' as const,
+    tabIndex: 0,
+    'aria-expanded': !isFolded(key),
+    onClick: () => !searching && toggleFold(key),
+    onKeyDown: (e: React.KeyboardEvent) => {
+      if (!searching && (e.key === 'Enter' || e.key === ' ')) {
+        e.preventDefault();
+        toggleFold(key);
+      }
+    },
+  });
 
   const renderSongRow = (song: SongData, showTierChip: boolean, showPackAccent = false) => {
     const isSelected = selectedSong?.id === song.id;
@@ -216,12 +277,8 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
       <button
         key={song.id}
         ref={isSelected ? selectedRowRef : undefined}
-        className={`song-row ${isSelected ? 'selected' : ''}`}
-        style={
-          !isSelected && packMeta
-            ? { borderLeftColor: `${packMeta.color}88` }
-            : undefined
-        }
+        className={`song-row ${isSelected ? 'selected' : packMeta ? 'pack-accent' : ''}`}
+        style={!isSelected && packMeta ? packColorVar(packMeta.color) : undefined}
         onClick={() => {
           onSelectSong(song.id);
           setShowOptions(false);
@@ -231,7 +288,7 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
         <div className="song-row-main">
           <span className="song-row-title">{song.title}</span>
           <span className="song-row-artist">
-            {packMeta ? `${packMeta.icon} ${song.artist}` : song.artist}
+            {packMeta ? `${packMeta.icon} ${displayArtist(song)}` : displayArtist(song)}
           </span>
         </div>
 
@@ -258,6 +315,18 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
 
   const selectedTier = selectedSong ? getTier(selectedSong) : 1;
   const selectedPackMeta = selectedSong ? getPackMeta(selectedSong.pack || 'Custom Songs') : null;
+
+  // Practice sections for the selected song; the choice resets when another song is picked
+  const selectedSections = useMemo(
+    () => (selectedSong ? getSongSections(selectedSong) : []),
+    [selectedSong]
+  );
+  const [sectionIdx, setSectionIdx] = useState<number | null>(null);
+  useEffect(() => setSectionIdx(null), [selectedSong?.id]);
+  const chosenSection: PracticeSection | null =
+    sectionIdx !== null && selectedSections[sectionIdx]
+      ? { ...selectedSections[sectionIdx], index: sectionIdx }
+      : null;
   const selectedScores = useMemo(
     () => (selectedSong ? scores.filter((sc) => sc.songId === selectedSong.id).slice(0, 4) : []),
     [scores, selectedSong]
@@ -305,6 +374,27 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
           <span className="tier-count" style={{ marginLeft: 0 }}>
             {filteredSongs.length}
           </span>
+
+          <div className="admin-mini-tools">
+            <button
+              className="icon-btn small"
+              title="Fold all"
+              aria-label="Fold all sections"
+              onClick={foldAll}
+              disabled={searching || allFolded}
+            >
+              <ChevronsDownUp size={15} />
+            </button>
+            <button
+              className="icon-btn small"
+              title="Unfold all"
+              aria-label="Unfold all sections"
+              onClick={unfoldAll}
+              disabled={searching || noneFolded}
+            >
+              <ChevronsUpDown size={15} />
+            </button>
+          </div>
 
           {isAdmin && (
             <div className="admin-mini-tools">
@@ -363,9 +453,11 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
               const allTierSongs = packs.flatMap((p) => p.songs);
               const beaten = allTierSongs.filter((s) => myBestBySong.has(s.id)).length;
               const cleared = beaten > 0 && beaten === count;
+              const foldKey = `tier:${tier}`;
+              const shut = isFolded(foldKey);
               return (
-                <section key={tier} className="tier-block">
-                  <div className="tier-ribbon">
+                <section key={tier} className={`tier-block ${shut ? 'folded' : ''}`}>
+                  <div className="tier-ribbon foldable" {...renderRibbonProps(foldKey)}>
                     <span className={`tier-tag ${getTierBand(tier)}`}>
                       <span>
                         <Zap size={12} fill="currentColor" /> T{tier}
@@ -376,11 +468,14 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
                       {cleared && <Star size={12} fill="currentColor" />}
                       {beaten > 0 ? `${beaten} / ${count}` : count}
                     </span>
+                    {!searching && <ChevronDown size={18} className="fold-chevron" />}
                   </div>
 
-                  <div className="pack-group">
-                    {allTierSongs.map((s) => renderSongRow(s, false, true))}
-                  </div>
+                  {!shut && (
+                    <div className="pack-group">
+                      {allTierSongs.map((s) => renderSongRow(s, false, true))}
+                    </div>
+                  )}
                 </section>
               );
             })
@@ -389,10 +484,12 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
               const meta = getPackMeta(packName);
               const beaten = packSongs.filter((s) => myBestBySong.has(s.id)).length;
               const cleared = beaten > 0 && beaten === packSongs.length;
+              const foldKey = `pack:${packName}`;
+              const shut = isFolded(foldKey);
               return (
-                <section key={packName} className="tier-block">
-                  <div className="tier-ribbon">
-                    <span className="pack-stripe" style={{ background: meta.color, width: 22, height: 6 }} />
+                <section key={packName} className={`tier-block ${shut ? 'folded' : ''}`}>
+                  <div className="tier-ribbon foldable" {...renderRibbonProps(foldKey)}>
+                    <span className="pack-stripe pack-tint-bg" style={{ ...packColorVar(meta.color), width: 22, height: 6 }} />
                     <h2 className="tier-title">
                       {meta.icon} {meta.name}
                     </h2>
@@ -400,10 +497,13 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
                       {cleared && <Star size={12} fill="currentColor" />}
                       {beaten > 0 ? `${beaten} / ${packSongs.length}` : packSongs.length}
                     </span>
+                    {!searching && <ChevronDown size={18} className="fold-chevron" />}
                   </div>
-                  <div className="pack-group">
-                    {packSongs.map((s) => renderSongRow(s, true))}
-                  </div>
+                  {!shut && (
+                    <div className="pack-group">
+                      {packSongs.map((s) => renderSongRow(s, true))}
+                    </div>
+                  )}
                 </section>
               );
             })
@@ -417,8 +517,8 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
           <>
             <div className="spotlight-hero">
               <div
-                className="spotlight-slash-bg"
-                style={{ background: selectedPackMeta.color }}
+                className="spotlight-slash-bg pack-tint-bg"
+                style={packColorVar(selectedPackMeta.color)}
               />
               <div className="spotlight-watermark">{selectedPackMeta.icon}</div>
 
@@ -434,7 +534,7 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
               </div>
 
               <h2 className="spotlight-title">{selectedSong.title}</h2>
-              <p className="spotlight-artist">{selectedSong.artist}</p>
+              <p className="spotlight-artist">{displayArtist(selectedSong)}</p>
 
               {/* 10-BAR INTENSITY METER */}
               <div className="intensity-meter-block hero-meter">
@@ -486,7 +586,7 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
               <div className="launch-row">
                 <button
                   className="btn-play-hero"
-                  onClick={() => onPlaySong(selectedSong, 'arcade')}
+                  onClick={() => onPlaySong(selectedSong, 'arcade', chosenSection)}
                 >
                   <span>
                     <Play size={22} fill="currentColor" /> PLAY
@@ -494,7 +594,7 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
                 </button>
                 <button
                   className="btn-wait-hero"
-                  onClick={() => onPlaySong(selectedSong, 'wait')}
+                  onClick={() => onPlaySong(selectedSong, 'wait', chosenSection)}
                 >
                   <span>
                     <GraduationCap size={20} /> WAIT
@@ -502,13 +602,31 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
                 </button>
                 <button
                   className="btn-listen-hero"
-                  onClick={() => onPlaySong(selectedSong, 'listen')}
+                  onClick={() => onPlaySong(selectedSong, 'listen', chosenSection)}
                   title="Listen / Auto-Play Demo"
                 >
                   <span>
                     <Headphones size={20} /> LISTEN
                   </span>
                 </button>
+                {/* SECTIONS: pick one, then Play, Wait or Listen practises just that part (tap again for the whole song) */}
+                {selectedSections.length > 1 && (
+                  <div className="section-strip" role="group" aria-label="Practice section">
+                    <span className="section-strip-label">Practice Section:</span>
+                    {selectedSections.map((sec, i) => (
+                      <button
+                        key={i}
+                        className={`section-block ${sectionIdx === i ? 'active' : ''}`}
+                        style={{ flexGrow: sec.end - sec.start }}
+                        aria-pressed={sectionIdx === i}
+                        aria-label={`Section ${i + 1}`}
+                        onClick={() => setSectionIdx((cur) => (cur === i ? null : i))}
+                      >
+                        {i + 1}
+                      </button>
+                    ))}
+                  </div>
+                )}
               </div>
 
               {/* 2-COLUMN BOTTOM DECK: TOP SCORES + SOUND / PERSONAL BEST */}
@@ -517,7 +635,7 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
                 <div className="spotlight-lb">
                   <div className="spotlight-section-head">
                     <span>Top Scores</span>
-                    {isAdmin && (selectedSong.source === 'imported' || selectedSong.singleTrack) && (
+                    {isAdmin && (
                       <button
                         className={`icon-btn small ${showOptions ? 'active' : ''}`}
                         onClick={() => setShowOptions((v) => !v)}
@@ -530,43 +648,61 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
 
                   {isAdmin && showOptions && (
                     <div className="spotlight-options">
+                      {(() => {
+                        const autoDef =
+                          INSTRUMENTS[selectedSong.preferredInstrument ?? suggestAutoInstrument(selectedSong)];
+                        return (
+                          <div className="pack-editor-row">
+                            <label>Song Sound</label>
+                            <select
+                              className="pack-select"
+                              value={instrumentOverrides[selectedSong.id] ?? 'auto'}
+                              onChange={(e) =>
+                                onChangeSongInstrument(
+                                  selectedSong.id,
+                                  e.target.value as InstrumentId | 'auto'
+                                )
+                              }
+                            >
+                              <option value="auto">
+                                Auto ({autoDef.icon} {autoDef.label})
+                              </option>
+                              {INSTRUMENT_GROUPS.map((grp) => (
+                                <optgroup key={grp.id} label={grp.label}>
+                                  {INSTRUMENT_LIST.filter((inst) => inst.group === grp.id).map(
+                                    (inst) => (
+                                      <option key={inst.id} value={inst.id}>
+                                        {inst.icon} {inst.label}
+                                      </option>
+                                    )
+                                  )}
+                                </optgroup>
+                              ))}
+                            </select>
+                          </div>
+                        );
+                      })()}
+
                       {selectedSong.source === 'imported' && (
                         <div className="pack-editor-row">
                           <label>Pack</label>
                           <select
                             className="pack-select"
-                            value={
-                              ALL_PACK_NAMES.includes(selectedSong.pack)
-                                ? selectedSong.pack
-                                : 'Custom Songs'
-                            }
+                            value={selectedSong.pack || 'Custom Songs'}
                             onChange={(e) =>
-                              onUpdateSong({ ...selectedSong, pack: e.target.value })
+                              onUpdateSong({
+                                ...selectedSong,
+                                pack: e.target.value,
+                                packSource: 'manual',
+                              })
                             }
                           >
-                            {ALL_PACK_NAMES.map((p) => (
+                            {packChoices.map((p) => (
                               <option key={p} value={p}>
                                 {p}
                               </option>
                             ))}
                           </select>
-                        </div>
-                      )}
-
-                      {selectedSong.singleTrack && (
-                        <div className="split-control">
-                          <span>
-                            Hand Split: <strong>{midiToName(selectedSong.splitPoint ?? 60)}</strong>
-                          </span>
-                          <input
-                            type="range"
-                            min={48}
-                            max={72}
-                            value={selectedSong.splitPoint ?? 60}
-                            onChange={(e) =>
-                              onUpdateSplitPoint(selectedSong, parseInt(e.target.value, 10))
-                            }
-                          />
                         </div>
                       )}
 
@@ -609,38 +745,18 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
                 {/* RIGHT: SOUND + YOUR BEST */}
                 <div className="spotlight-side-col">
                   {(() => {
-                    const autoId = suggestAutoInstrument(selectedSong);
-                    const overrideId = instrumentOverrides[selectedSong.id];
-                    const activeDef = INSTRUMENTS[overrideId ?? autoId];
-                    const autoDef = INSTRUMENTS[autoId];
+                    const soundDef =
+                      INSTRUMENTS[
+                        resolvePlayerInstrument(selectedSong, instrumentOverrides, playerSound)
+                      ];
                     return (
-                      <div className="spotlight-card">
+                      <button className="spotlight-card sound-card" onClick={onOpenSoundMenu}>
                         <div className="spotlight-section-head">
                           <span>Sound</span>
-                          <span>{activeDef.icon}</span>
+                          <span>{soundDef.icon}</span>
                         </div>
-                        {isAdmin ? (
-                          <select
-                            className="inst-select inst-select-card"
-                            value={overrideId ?? 'auto'}
-                            onChange={(e) =>
-                              onChangeSongInstrument(
-                                selectedSong.id,
-                                e.target.value as InstrumentId | 'auto'
-                              )
-                            }
-                          >
-                            <option value="auto">Auto ({autoDef.label})</option>
-                            {INSTRUMENT_LIST.map((inst) => (
-                              <option key={inst.id} value={inst.id}>
-                                {inst.icon} {inst.label}
-                              </option>
-                            ))}
-                          </select>
-                        ) : (
-                          <span className="inst-readonly">{activeDef.label}</span>
-                        )}
-                      </div>
+                        <span className="inst-readonly">{soundDef.label}</span>
+                      </button>
                     );
                   })()}
 
