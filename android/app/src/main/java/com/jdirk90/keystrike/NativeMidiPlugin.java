@@ -137,7 +137,21 @@ public class NativeMidiPlugin extends Plugin {
     private Runnable pendingBleTimeout;
     private int bleConnectAttempt = 0;
     private int bleRunningStatus = 0;
+    private final StringBuilder bleTrace = new StringBuilder();
     private BroadcastReceiver bondReceiver;
+
+    private void addBleTrace(String step) {
+        synchronized (bleTrace) {
+            if (bleTrace.length() > 0) bleTrace.append(" -> ");
+            bleTrace.append(step);
+        }
+    }
+
+    private String getBleTrace() {
+        synchronized (bleTrace) {
+            return bleTrace.toString();
+        }
+    }
 
     @Override
     public void load() {
@@ -187,19 +201,28 @@ public class NativeMidiPlugin extends Plugin {
                 if (!dev.getAddress().equalsIgnoreCase(bleDevice.getAddress())) return;
 
                 int state = intent.getIntExtra(BluetoothDevice.EXTRA_BOND_STATE, BluetoothDevice.ERROR);
-                if (state == BluetoothDevice.BOND_BONDED && bleWaitingForBond) {
+                addBleTrace("bond(" + state + ")");
+                if (state == BluetoothDevice.BOND_BONDING) {
+                    // Android started OS pairing organically — pause all timeouts/retries until user taps Pair
+                    bleWaitingForBond = true;
+                    if (pendingBleTimeout != null) {
+                        mainHandler.removeCallbacks(pendingBleTimeout);
+                        mainHandler.postDelayed(pendingBleTimeout, 25000);
+                    }
+                    emitBleStatus("Tap PAIR on the Android popup to link " + bleName + "…");
+                } else if (state == BluetoothDevice.BOND_BONDED && bleWaitingForBond) {
                     bleWaitingForBond = false;
-                    // Bonding just completed! Wait 350ms for encryption to settle, then enable notifications.
+                    // Bonding just completed! Wait 500ms for encryption to settle, then enable notifications.
                     mainHandler.postDelayed(() -> {
                         if (bleGatt != null && bleMidiChar != null && !bleLive) {
                             enableBleMidiNotifications(bleGatt, bleMidiChar);
                         } else if (bleDevice != null && !bleLive) {
                             startGattConnect(bleDevice);
                         }
-                    }, 350);
+                    }, 500);
                 } else if (state == BluetoothDevice.BOND_NONE && bleWaitingForBond) {
                     bleWaitingForBond = false;
-                    failPendingBleCall("Android Bluetooth pairing was cancelled or rejected.");
+                    failPendingBleCall("Android Bluetooth pairing was rejected by piano or cancelled.");
                 }
             }
         };
@@ -443,6 +466,8 @@ public class NativeMidiPlugin extends Plugin {
                 : (dev.getName() != null ? dev.getName() : "Roland Bluetooth MIDI");
         bleConnectAttempt = 1;
         bleRunningStatus = 0;
+        synchronized (bleTrace) { bleTrace.setLength(0); }
+        addBleTrace("start(b=" + dev.getBondState() + ")");
         pendingBleConnectCall = call;
 
         // 15-second timeout (gives user time to tap Pair if Android prompts)
@@ -477,46 +502,55 @@ public class NativeMidiPlugin extends Plugin {
             if (gatt != bleGatt) return;
 
             if (newState == BluetoothProfile.STATE_CONNECTED && status == BluetoothGatt.GATT_SUCCESS) {
+                addBleTrace("conn(0)");
+                // Never run discoverServices() while Android is actively bonding
+                if (bleWaitingForBond
+                    || (bleDevice != null && bleDevice.getBondState() == BluetoothDevice.BOND_BONDING)) {
+                    bleWaitingForBond = true;
+                    return;
+                }
                 // Brief settle before service discovery (prevents Android 14/15 Error 133 races)
                 mainHandler.postDelayed(() -> {
-                    if (bleGatt == gatt && !bleUserDisconnected) {
+                    if (bleGatt == gatt && !bleUserDisconnected && !bleWaitingForBond) {
                         boolean ok = gatt.discoverServices();
                         if (!ok) {
-                            failPendingBleCall("[discoverServices] failed to start.");
+                            failPendingBleCall("[discoverServices] failed (" + getBleTrace() + ")");
                         }
                     }
-                }, 350);
+                }, 400);
                 return;
             }
 
             if (newState == BluetoothProfile.STATE_DISCONNECTED) {
+                addBleTrace("disc(" + status + ")");
                 boolean wasLive = bleLive;
                 bleLive = false;
                 bleMidiChar = null;
                 try { gatt.close(); } catch (Exception ignored) {}
                 if (bleGatt == gatt) bleGatt = null;
 
+                // Always check active bonding FIRST before retrying or failing!
+                if (bleWaitingForBond
+                    || (bleDevice != null && bleDevice.getBondState() == BluetoothDevice.BOND_BONDING)) {
+                    bleWaitingForBond = true;
+                    return;
+                }
+
                 // If Android dropped transiently with status 133 during initial connect, retry once cleanly
-                if (!wasLive && !bleUserDisconnected && !bleWaitingForBond
-                    && pendingBleConnectCall != null && bleConnectAttempt < 2) {
+                if (!wasLive && !bleUserDisconnected
+                    && pendingBleConnectCall != null && bleConnectAttempt < 2 && status == 133) {
                     bleConnectAttempt++;
                     mainHandler.postDelayed(() -> {
-                        if (bleDevice != null && !bleUserDisconnected) {
+                        if (bleDevice != null && !bleUserDisconnected && !bleWaitingForBond) {
                             startGattConnect(bleDevice);
                         }
                     }, 900);
                     return;
                 }
 
-                if (bleWaitingForBond) {
-                    // Android sometimes disconnects unencrypted link while user taps Pair;
-                    // bondReceiver will reconnect once BOND_BONDED fires.
-                    return;
-                }
-
                 if (pendingBleConnectCall != null) {
                     failPendingBleCall(
-                        "BLE disconnected during setup (status=" + status + ")."
+                        "BLE disconnected (status=" + status + ") [" + getBleTrace() + "]"
                     );
                 } else if (wasLive && !bleUserDisconnected) {
                     emitDevicesChanged();
@@ -538,8 +572,9 @@ public class NativeMidiPlugin extends Plugin {
         @Override
         public void onServicesDiscovered(BluetoothGatt gatt, int status) {
             if (gatt != bleGatt) return;
+            addBleTrace("svc(" + status + ")");
             if (status != BluetoothGatt.GATT_SUCCESS) {
-                failPendingBleCall("[services] discovery failed (status=" + status + ").");
+                failPendingBleCall("[services] failed (" + getBleTrace() + ")");
                 return;
             }
 
@@ -597,15 +632,15 @@ public class NativeMidiPlugin extends Plugin {
             int status
         ) {
             if (gatt != bleGatt) return;
+            addBleTrace("read(" + status + ")");
             if (status == BluetoothGatt.GATT_INSUFFICIENT_AUTHENTICATION
                 || status == BluetoothGatt.GATT_INSUFFICIENT_ENCRYPTION
                 || status == 137 /* GATT_AUTH_FAIL */) {
-                // Roland demands encrypted bonding — trigger/wait for Android's Pair dialog cleanly!
+                // Do NOT manually call createBond() here — Android's BLE stack already initiates
+                // SMP bonding organically on INSUFFICIENT_AUTHENTICATION, and calling createBond()
+                // on top collides with the handshake. Just wait cleanly for BOND_BONDED.
                 if (bleDevice != null && bleDevice.getBondState() != BluetoothDevice.BOND_BONDED) {
                     bleWaitingForBond = true;
-                    if (bleDevice.getBondState() == BluetoothDevice.BOND_NONE) {
-                        bleDevice.createBond();
-                    }
                     emitBleStatus("Tap PAIR on the Android prompt to link " + bleName + "…");
                     return;
                 }
@@ -615,7 +650,7 @@ public class NativeMidiPlugin extends Plugin {
                 if (bleGatt == gatt && bleMidiChar != null && !bleUserDisconnected) {
                     enableBleMidiNotifications(gatt, ch);
                 }
-            }, 150);
+            }, 200);
         }
 
         @SuppressLint("MissingPermission")
@@ -626,14 +661,12 @@ public class NativeMidiPlugin extends Plugin {
             int status
         ) {
             if (gatt != bleGatt) return;
+            addBleTrace("cccd(" + status + ")");
             if (status == BluetoothGatt.GATT_INSUFFICIENT_AUTHENTICATION
                 || status == BluetoothGatt.GATT_INSUFFICIENT_ENCRYPTION
                 || status == 137) {
                 if (bleDevice != null && bleDevice.getBondState() != BluetoothDevice.BOND_BONDED) {
                     bleWaitingForBond = true;
-                    if (bleDevice.getBondState() == BluetoothDevice.BOND_NONE) {
-                        bleDevice.createBond();
-                    }
                     emitBleStatus("Tap PAIR on the Android prompt to link " + bleName + "…");
                     return;
                 }
