@@ -241,8 +241,8 @@ export const PianoHighway: React.FC<PianoHighwayProps> = React.memo(({
   const containerRef = useRef<HTMLDivElement | null>(null);
 
   const activeNotes = React.useMemo(
-    () => (song ? buildDifficultyNotes(song.notes, mode === 'listen' ? 'expert' : playDifficulty) : []),
-    [song, playDifficulty, mode]
+    () => (song ? buildDifficultyNotes(song.notes, playDifficulty) : []),
+    [song, playDifficulty]
   );
 
   // Mutable simulation refs for zero-jank 60/120fps loop
@@ -949,7 +949,7 @@ export const PianoHighway: React.FC<PianoHighwayProps> = React.memo(({
           }
 
           // Backing automatic playback (for muted hand OR notes simplified out in Easy/Medium/Hard)
-          if (curMode !== 'listen' && curSettings.backingHandAudio) {
+          if (curSettings.backingHandAudio) {
             for (let i = scanIdx; i < notes.length; i++) {
               const n = notes[i];
               if (n.time > currentTimeRef.current + 0.02) break;
