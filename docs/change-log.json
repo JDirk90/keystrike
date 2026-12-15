@@ -3,6 +3,31 @@
   "intro": "What changed in each version, and why. Newest first. The Word copy is rebuilt from docs/change-log.json with: npm run docs",
   "entries": [
     {
+      "version": "v18",
+      "date": "2026-12-15",
+      "status": "Written on the PC. The Android part could not be compiled here (no Android tools); it needs an APK build on the laptop and a test on the Roland (Friday).",
+      "sections": [
+        {
+          "heading": "Bluetooth: Android's standard connection first, the direct method as a fallback",
+          "what": [
+            "The Android app now connects to a Bluetooth piano the standard, documented way first: Android's own Bluetooth MIDI (MidiManager.openBluetoothDevice), the same MIDI system the app already uses for USB. Android handles pairing, switching on notifications and unpacking the Bluetooth MIDI messages.",
+            "If that fails, or the connection drops within 10 seconds of connecting, the app switches automatically to the existing direct method (its own low-level Bluetooth code from v15).",
+            "Notes from the piano go through the same reader as USB; notes, sound changes and auto-pedal to the piano go through Android, which does the Bluetooth packaging.",
+            "The connection trace in error messages now shows which path was used (std:open, std:live, std:dropped@…ms, …->direct)."
+          ],
+          "why": [
+            "Bluetooth never connected reliably. The app had about 1,100 lines of its own low-level Bluetooth code (connecting, notifications, pairing by hand); its version notes are a list of problems that approach causes (\"BOND_BONDING race\", \"remove manual createBond\", \"CCCD-first\"). Jaden: \"can we do it the normal way?\"",
+            "The direct code was written to avoid a claimed problem: Android's standard Bluetooth MIDI dropping after about 5 seconds on Roland pianos that also do Bluetooth audio. That couldn't be checked without the piano, so the direct method stays as an automatic fallback and Friday's test will show which path works."
+          ],
+          "notes": [
+            "TO TEST FRIDAY (Android app on the tablet): don't pair the piano in Android's Bluetooth settings (that is for Bluetooth audio); close Roland's own app first (usually only one app can hold the MIDI connection); connect from the game. Note whether it stays connected past 10 seconds and what the trace says. Then check notes in, sound switching (Test Roland Tone), Listen on the piano's speakers, and auto-pedal on Easy.",
+            "TO UNDO: in android/app/src/main/java/com/jdirk90/keystrike/NativeMidiPlugin.java set USE_STANDARD_BLE_FIRST = false (always the direct method, as in v15–v17).",
+            "Only the Android app changed; the web version over Bluetooth is unchanged (browsers only offer the low-level route)."
+          ]
+        }
+      ]
+    },
+    {
       "version": "v17",
       "date": "2026-12-15",
       "status": "Built and checked on the PC (rules measured on the whole library; screens clicked through in a hidden browser). Not yet tried on the tablet or the Roland.",

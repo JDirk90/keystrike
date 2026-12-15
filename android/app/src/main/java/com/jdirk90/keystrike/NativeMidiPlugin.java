@@ -30,6 +30,7 @@ import android.os.Build;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
+import android.os.SystemClock;
 import android.os.ParcelUuid;
 
 import com.getcapacitor.JSArray;
@@ -55,7 +56,10 @@ import java.util.concurrent.atomic.AtomicBoolean;
 
 /**
  * Native Android MIDI bridge:
- * - Bluetooth MIDI: direct Android BluetoothGatt with BluetoothDevice.TRANSPORT_LE
+ * - Bluetooth MIDI (v18): FIRST tries Android's standard, documented Bluetooth MIDI connection
+ *   (MidiManager.openBluetoothDevice: Android handles pairing, notifications and BLE-MIDI packets).
+ *   If that fails, or drops within 10 s of connecting, it falls back automatically to:
+ * - Bluetooth MIDI (direct, v15): direct Android BluetoothGatt with BluetoothDevice.TRANSPORT_LE
  *   (avoids AOSP BluetoothMidiService's 5-second drop on dual-mode Roland pianos,
  *   handles Android 13-15 API 33+ GATT callbacks, waits cleanly for OS bonding,
  *   and negotiates CONNECTION_PRIORITY_HIGH for low-latency playing).
@@ -140,6 +144,19 @@ public class NativeMidiPlugin extends Plugin {
     private final StringBuilder bleTrace = new StringBuilder();
     private BroadcastReceiver bondReceiver;
 
+    // ---- Standard Android Bluetooth MIDI (MidiManager.openBluetoothDevice), tried FIRST (v18) ----
+    // Android's own documented Bluetooth MIDI path, the same system the USB code below uses. If it
+    // fails, or the connection drops within STD_EARLY_DROP_MS (the "5-second drop on dual-mode
+    // Roland pianos" the direct path was written to avoid), the direct GATT path takes over
+    // automatically. TO UNDO: set USE_STANDARD_BLE_FIRST = false (always the direct path, as in v15).
+    private static final boolean USE_STANDARD_BLE_FIRST = true;
+    private static final long STD_EARLY_DROP_MS = 10000;
+    private MidiDevice bleStdDevice;
+    private MidiInputPort bleStdInput; // app -> piano
+    private MidiOutputPort bleStdOutput; // piano -> app
+    private volatile boolean bleStdLive = false;
+    private long bleStdConnectedAt = 0;
+
     private void addBleTrace(String step) {
         synchronized (bleTrace) {
             if (bleTrace.length() > 0) bleTrace.append(" -> ");
@@ -170,6 +187,10 @@ public class NativeMidiPlugin extends Plugin {
 
                 @Override
                 public void onDeviceRemoved(MidiDeviceInfo device) {
+                    if (bleStdDevice != null && bleStdDevice.getInfo() != null
+                        && bleStdDevice.getInfo().getId() == device.getId()) {
+                        handleStandardBleDropped();
+                    }
                     boolean removed = false;
                     for (Map.Entry<String, OpenUsbHandle> entry : usbHandles.entrySet()) {
                         if (entry.getValue().infoId == device.getId()) {
@@ -483,8 +504,13 @@ public class NativeMidiPlugin extends Plugin {
         );
         mainHandler.postDelayed(pendingBleTimeout, 15000);
 
-        // Give the BLE scanner 300ms to fully stop before initiating GATT connect
-        mainHandler.postDelayed(() -> startGattConnect(dev), 300);
+        // Give the BLE scanner 300ms to fully stop before connecting.
+        // v18: try Android's standard Bluetooth MIDI first; the direct GATT path is the fallback.
+        if (USE_STANDARD_BLE_FIRST && midiManager != null) {
+            mainHandler.postDelayed(() -> startStandardConnect(dev), 300);
+        } else {
+            mainHandler.postDelayed(() -> startGattConnect(dev), 300);
+        }
     }
 
     @SuppressLint("MissingPermission")
@@ -499,6 +525,74 @@ public class NativeMidiPlugin extends Plugin {
         bleGatt = dev.connectGatt(getContext(), false, gattCallback, BluetoothDevice.TRANSPORT_LE);
         if (bleGatt == null) {
             failPendingBleCall("Android connectGatt returned null.");
+        }
+    }
+
+    /** v18: Android's documented Bluetooth MIDI connection. Falls back to startGattConnect. */
+    @SuppressLint("MissingPermission")
+    private void startStandardConnect(BluetoothDevice dev) {
+        if (bleUserDisconnected || dev == null) return;
+        addBleTrace("std:open");
+        try {
+            midiManager.openBluetoothDevice(dev, device -> {
+                if (bleUserDisconnected || dev != bleDevice) {
+                    if (device != null) {
+                        try { device.close(); } catch (IOException ignored) {}
+                    }
+                    return;
+                }
+                if (device == null) {
+                    addBleTrace("std:null->direct");
+                    startGattConnect(dev);
+                    return;
+                }
+                bleStdDevice = device;
+                MidiOutputPort out = device.openOutputPort(0);
+                if (out != null) {
+                    out.connect(new UsbMidiStreamReceiver("bluetooth"));
+                    bleStdOutput = out;
+                }
+                bleStdInput = device.openInputPort(0);
+                bleStdLive = true;
+                bleStdConnectedAt = SystemClock.elapsedRealtime();
+                addBleTrace("std:live(send=" + (bleStdInput != null) + ",receive=" + (out != null) + ")");
+                emitDevicesChanged();
+                resolvePendingBleCall();
+            }, mainHandler);
+        } catch (Exception e) {
+            addBleTrace("std:error->direct");
+            startGattConnect(dev);
+        }
+    }
+
+    private void closeStandardBleQuietly() {
+        bleStdLive = false;
+        if (bleStdOutput != null) {
+            try { bleStdOutput.close(); } catch (IOException ignored) {}
+            bleStdOutput = null;
+        }
+        if (bleStdInput != null) {
+            try { bleStdInput.close(); } catch (IOException ignored) {}
+            bleStdInput = null;
+        }
+        if (bleStdDevice != null) {
+            try { bleStdDevice.close(); } catch (IOException ignored) {}
+            bleStdDevice = null;
+        }
+    }
+
+    /** The standard connection went away. An early drop switches to the direct path automatically. */
+    private void handleStandardBleDropped() {
+        long aliveMs = SystemClock.elapsedRealtime() - bleStdConnectedAt;
+        closeStandardBleQuietly();
+        emitDevicesChanged();
+        if (bleUserDisconnected || bleDevice == null) return;
+        addBleTrace("std:dropped@" + aliveMs + "ms");
+        if (aliveMs < STD_EARLY_DROP_MS) {
+            emitBleStatus("Bluetooth dropped right after connecting. Trying direct mode...");
+            startGattConnect(bleDevice);
+        } else {
+            emitBleStatus("Bluetooth piano disconnected.");
         }
     }
 
@@ -778,7 +872,7 @@ public class NativeMidiPlugin extends Plugin {
                 res.put("ok", true);
                 res.put("id", bleHandleId);
                 res.put("name", bleName);
-                res.put("hasOutput", bleMidiChar != null);
+                res.put("hasOutput", bleMidiChar != null || bleStdInput != null);
                 call.resolve(res);
             }
         });
@@ -802,6 +896,7 @@ public class NativeMidiPlugin extends Plugin {
 
     @SuppressLint("MissingPermission")
     private void closeBleGattQuietly() {
+        closeStandardBleQuietly();
         bleLive = false;
         bleWaitingForBond = false;
         bleMidiChar = null;
@@ -1012,6 +1107,15 @@ public class NativeMidiPlugin extends Plugin {
             }
         }
 
+        // 2a. Standard Bluetooth MIDI (v18): Android packages the BLE-MIDI packets itself
+        if (("all".equals(transportFilter) || "bluetooth".equals(transportFilter))
+            && bleStdLive && bleStdInput != null) {
+            try {
+                bleStdInput.send(raw, 0, raw.length);
+                targets++;
+            } catch (IOException ignored) {}
+        }
+
         // 2. Send to connected BLE MIDI piano (wrapped in BLE-MIDI [0x80, 0x80, ...])
         if (("all".equals(transportFilter) || "bluetooth".equals(transportFilter))
             && bleLive && bleGatt != null && bleMidiChar != null) {
@@ -1076,13 +1180,13 @@ public class NativeMidiPlugin extends Plugin {
             obj.put("hasOutput", h.inputPort != null);
             arr.put(obj);
         }
-        if (bleLive && bleHandleId != null) {
+        if ((bleLive || bleStdLive) && bleHandleId != null) {
             JSObject obj = new JSObject();
             obj.put("id", bleHandleId);
             obj.put("name", bleName != null ? bleName : "Roland Bluetooth MIDI");
             obj.put("transport", "bluetooth");
             obj.put("connected", true);
-            obj.put("hasOutput", bleMidiChar != null);
+            obj.put("hasOutput", bleMidiChar != null || bleStdInput != null);
             arr.put(obj);
         }
         return arr;
@@ -1101,10 +1205,20 @@ public class NativeMidiPlugin extends Plugin {
     }
 
     /**
-     * Parses raw Android MidiReceiver byte slices from USB MIDI ports.
+     * Parses raw Android MidiReceiver byte slices from USB MIDI ports, and (v18) from the standard
+     * Bluetooth MIDI connection, which Android delivers as the same plain MIDI bytes.
      */
     private class UsbMidiStreamReceiver extends MidiReceiver {
         private int runningStatus = 0;
+        private final String transport;
+
+        UsbMidiStreamReceiver() {
+            this("usb");
+        }
+
+        UsbMidiStreamReceiver(String transport) {
+            this.transport = transport;
+        }
 
         @Override
         public void onSend(byte[] msg, int offset, int count, long timestamp) {
@@ -1146,7 +1260,7 @@ public class NativeMidiPlugin extends Plugin {
                     ev.put("status", runningStatus);
                     ev.put("data1", d1);
                     ev.put("data2", d2);
-                    ev.put("transport", "usb");
+                    ev.put("transport", transport);
                     notifyListeners("midiMessage", ev);
                 }
             }
