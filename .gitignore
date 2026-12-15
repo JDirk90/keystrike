@@ -1,0 +1,14 @@
+node_modules/
+dist/
+.netlify/
+*.tsbuildinfo
+.env
+.env.*
+midi-converter/.venv/
+midi-converter/models/
+midi-converter/tools/
+Converted Songs/
+Converted Songs.zip
+Piano Cover Audio/
+Spare Piano MIDIs/
+_title-backup-*/

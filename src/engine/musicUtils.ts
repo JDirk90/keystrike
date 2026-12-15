@@ -1,0 +1,140 @@
+import type { NoteEvent } from '../types';
+
+const NOTE_NAMES = ['C', 'C#', 'D', 'D#', 'E', 'F', 'F#', 'G', 'G#', 'A', 'A#', 'B'];
+const BLACK_SEMITONES = new Set([1, 3, 6, 8, 10]);
+
+export const FULL_PIANO_MIN = 21; // A0
+export const FULL_PIANO_MAX = 108; // C8
+
+export function isBlackKey(midi: number): boolean {
+  return BLACK_SEMITONES.has(((midi % 12) + 12) % 12);
+}
+
+export function midiToName(midi: number): string {
+  const pitchClass = ((midi % 12) + 12) % 12;
+  const octave = Math.floor(midi / 12) - 1;
+  return `${NOTE_NAMES[pitchClass]}${octave}`;
+}
+
+export function midiToShortName(midi: number): string {
+  const pitchClass = ((midi % 12) + 12) % 12;
+  return NOTE_NAMES[pitchClass];
+}
+
+export function midiToFrequency(midi: number): number {
+  return 440 * Math.pow(2, (midi - 69) / 12);
+}
+
+export function nameToMidi(name: string): number {
+  const match = /^([A-Ga-g])([#b]?)(-?\d)$/.exec(name.trim());
+  if (!match) return 60;
+  const letter = match[1].toUpperCase();
+  const accidental = match[2];
+  const octave = parseInt(match[3], 10);
+  const baseMap: Record<string, number> = { C: 0, D: 2, E: 4, F: 5, G: 7, A: 9, B: 11 };
+  let semitone = baseMap[letter] ?? 0;
+  if (accidental === '#') semitone += 1;
+  if (accidental === 'b') semitone -= 1;
+  return (octave + 1) * 12 + semitone;
+}
+
+export interface KeyRect {
+  midi: number;
+  isBlack: boolean;
+  x: number;
+  width: number;
+  centerX: number;
+}
+
+/**
+ * Computes the visible MIDI range [minMidi, maxMidi] so it always starts and ends on white keys.
+ */
+export function computeKeyboardRange(
+  notes: NoteEvent[],
+  mode: 'auto' | '88'
+): { minMidi: number; maxMidi: number } {
+  if (mode === '88' || notes.length === 0) {
+    return { minMidi: FULL_PIANO_MIN, maxMidi: FULL_PIANO_MAX };
+  }
+
+  let lo = 127;
+  let hi = 0;
+  for (const n of notes) {
+    if (n.midi < lo) lo = n.midi;
+    if (n.midi > hi) hi = n.midi;
+  }
+
+  // Pad cleanly by ~4 semitones on each side, minimum 37 keys (~3 octaves) for comfortable look
+  lo = Math.max(FULL_PIANO_MIN, lo - 4);
+  hi = Math.min(FULL_PIANO_MAX, hi + 4);
+
+  while (hi - lo < 36) {
+    if (lo > FULL_PIANO_MIN) lo = Math.max(FULL_PIANO_MIN, lo - 1);
+    if (hi < FULL_PIANO_MAX && hi - lo < 36) hi = Math.min(FULL_PIANO_MAX, hi + 1);
+    if (lo === FULL_PIANO_MIN && hi === FULL_PIANO_MAX) break;
+  }
+
+  // Snap edges to white keys so the keyboard never starts/ends awkwardly on a floating black key
+  if (isBlackKey(lo) && lo > FULL_PIANO_MIN) lo -= 1;
+  if (isBlackKey(hi) && hi < FULL_PIANO_MAX) hi += 1;
+
+  return { minMidi: lo, maxMidi: hi };
+}
+
+/**
+ * Builds proportional piano key geometry across a canvas of `totalWidth` pixels.
+ */
+export function buildKeyLayout(minMidi: number, maxMidi: number, totalWidth: number): KeyRect[] {
+  const whiteKeys: number[] = [];
+  for (let m = minMidi; m <= maxMidi; m++) {
+    if (!isBlackKey(m)) whiteKeys.push(m);
+  }
+
+  const whiteWidth = totalWidth / Math.max(1, whiteKeys.length);
+  const blackWidth = whiteWidth * 0.62;
+
+  const whiteIndexByMidi = new Map<number, number>();
+  whiteKeys.forEach((m, idx) => whiteIndexByMidi.set(m, idx));
+
+  const rects: KeyRect[] = [];
+  for (let m = minMidi; m <= maxMidi; m++) {
+    if (!isBlackKey(m)) {
+      const idx = whiteIndexByMidi.get(m)!;
+      const x = idx * whiteWidth;
+      rects.push({
+        midi: m,
+        isBlack: false,
+        x,
+        width: whiteWidth,
+        centerX: x + whiteWidth / 2,
+      });
+    } else {
+      // Position black key slightly offset for realistic piano spacing
+      const prevWhiteIdx = whiteIndexByMidi.get(m - 1);
+      if (prevWhiteIdx === undefined) continue;
+      const pc = ((m % 12) + 12) % 12;
+      let offsetFactor = 0; // slight left/right realism nudge
+      if (pc === 1 || pc === 6) offsetFactor = -0.06;
+      else if (pc === 3 || pc === 10) offsetFactor = 0.06;
+
+      const boundaryX = (prevWhiteIdx + 1) * whiteWidth;
+      const x = boundaryX - blackWidth / 2 + offsetFactor * whiteWidth;
+      rects.push({
+        midi: m,
+        isBlack: true,
+        x,
+        width: blackWidth,
+        centerX: x + blackWidth / 2,
+      });
+    }
+  }
+
+  return rects;
+}
+
+export function formatDuration(seconds: number): string {
+  const s = Math.max(0, Math.floor(seconds));
+  const mins = Math.floor(s / 60);
+  const secs = s % 60;
+  return `${mins}:${secs.toString().padStart(2, '0')}`;
+}

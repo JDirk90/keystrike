@@ -1,0 +1,1530 @@
+import React, { useEffect, useRef } from 'react';
+import type {
+  AppSettings,
+  GameMode,
+  GameStats,
+  HandMode,
+  HitJudgment,
+  NoteEvent,
+  PlayDifficulty,
+  SongData,
+  SparkStyle,
+} from '../types';
+import {
+  buildKeyLayout,
+  computeKeyboardRange,
+  midiToName,
+  midiToShortName,
+  type KeyRect,
+} from '../engine/musicUtils';
+import { buildDifficultyNotes, PLAY_DIFFICULTY_INFO } from '../engine/difficultyEngine';
+import { midiInput } from '../engine/midiInput';
+import { audioSynth } from '../engine/audioSynth';
+
+interface Particle {
+  x: number;
+  y: number;
+  vx: number;
+  vy: number;
+  rot: number;
+  vrot: number;
+  life: number;
+  maxLife: number;
+  size: number;
+  color: string;
+  style: SparkStyle;
+}
+
+interface FloatingText {
+  x: number;
+  y: number;
+  text: string;
+  color: string;
+  life: number;
+  maxLife: number;
+}
+
+interface FreePlayRibbon {
+  midi: number;
+  startPerf: number;
+  endPerf: number | null;
+  color: string;
+}
+
+interface PianoHighwayProps {
+  song: SongData | null;
+  mode: GameMode;
+  handMode: HandMode;
+  playDifficulty: PlayDifficulty;
+  sparkStyle: SparkStyle;
+  tempo: number;
+  isPlaying: boolean;
+  seekTrigger: { time: number; seq: number } | null;
+  restartSeq: number;
+  loopA: number | null;
+  loopB: number | null;
+  settings: AppSettings;
+  onTimeUpdate: (time: number, duration: number, waiting: boolean) => void;
+  onStatsUpdate: (stats: GameStats) => void;
+  onSongComplete: (stats: GameStats) => void;
+  onMidiActivity?: (info: { noteName: string; velocity: number; sustain: boolean }) => void;
+}
+
+interface NoteState {
+  status: 'pending' | 'hit' | 'missed';
+  judgment?: HitJudgment;
+  backingPlayed?: boolean;
+}
+
+const LEAD_IN_SECONDS = 2.0;
+
+function computeStars(accuracy: number): number {
+  if (accuracy >= 95) return 5;
+  if (accuracy >= 88) return 4;
+  if (accuracy >= 75) return 3;
+  if (accuracy >= 58) return 2;
+  return 1;
+}
+
+// Chroma-Notes / Boomwhacker pitch-class rainbow colors (C=Red .. B=Purple)
+// Black keys use noticeably darker, deeper tones so sharps/flats stand out immediately
+const RAINBOW_PITCH_COLORS: Array<{ fill: string; top: string; darkText?: boolean }> = [
+  { fill: '#ef4444', top: '#fca5a5' }, // 0  C  - Red
+  { fill: '#7f1d1d', top: '#b91c1c' }, // 1  C# - Dark Crimson
+  { fill: '#f97316', top: '#fdba74' }, // 2  D  - Orange
+  { fill: '#7c2d12', top: '#c2410c' }, // 3  D# - Dark Rust
+  { fill: '#eab308', top: '#fef08a', darkText: true }, // 4  E  - Yellow
+  { fill: '#22c55e', top: '#86efac' }, // 5  F  - Green
+  { fill: '#14532d', top: '#15803d' }, // 6  F# - Deep Forest
+  { fill: '#06b6d4', top: '#67e8f9' }, // 7  G  - Cyan/Teal
+  { fill: '#164e63', top: '#0e7490' }, // 8  G# - Deep Teal
+  { fill: '#3b82f6', top: '#93c5fd' }, // 9  A  - Blue
+  { fill: '#312e81', top: '#4338ca' }, // 10 A# - Deep Indigo
+  { fill: '#a855f7', top: '#d8b4fe' }, // 11 B  - Purple
+];
+
+function getRainbowPitch(midi: number) {
+  return RAINBOW_PITCH_COLORS[((midi % 12) + 12) % 12];
+}
+
+function shouldUseRainbow(
+  colorMode: AppSettings['noteColorMode'],
+  playDifficulty: PlayDifficulty,
+  gameMode: GameMode
+): boolean {
+  if (colorMode === 'rainbow') return true;
+  if (colorMode === 'hands') return false;
+  // Auto: Rainbow on Easy (single-hand melody), fixed Two-Hand colors on Medium/Hard/Expert
+  return gameMode !== 'freeplay' && playDifficulty === 'easy';
+}
+
+function getThemeColors(theme: AppSettings['theme']) {
+  if (theme === 'studio') {
+    return {
+      bgTop: '#f4f1ea',
+      bgBottom: '#e5dfd2',
+      blackLane: 'rgba(14, 14, 20, 0.055)',
+      octaveLine: 'rgba(14, 14, 20, 0.18)',
+      beatLine: 'rgba(14, 14, 20, 0.08)',
+      strikeLine: '#d90429',
+      strikeGlow: 'rgba(217, 4, 41, 0.4)',
+      rightFill: '#0077ff',
+      rightTop: '#38bdf8',
+      rightBlackFill: '#003882',
+      rightBlackTop: '#0056c7',
+      leftFill: '#d90429',
+      leftTop: '#ff4d6d',
+      leftBlackFill: '#6b0014',
+      leftBlackTop: '#a3001e',
+      mutedFill: 'rgba(90, 90, 110, 0.3)',
+      whiteKey: '#ffffff',
+      whiteKeyBorder: '#0e0e14',
+      blackKey: '#121218',
+      keyText: '#5a5a6e',
+      middleC: '#d90429',
+      waitGlow: '#ffd000',
+      perfect: '#059669',
+      great: '#0077ff',
+      good: '#d97706',
+      miss: '#d90429',
+    };
+  }
+  return {
+    bgTop: '#07070c',
+    bgBottom: '#12121c',
+    blackLane: 'rgba(0, 0, 0, 0.38)',
+    octaveLine: 'rgba(255, 255, 255, 0.14)',
+    beatLine: 'rgba(255, 255, 255, 0.06)',
+    strikeLine: '#e60028',
+    strikeGlow: 'rgba(230, 0, 40, 0.85)',
+    rightFill: '#00b4d8',
+    rightTop: '#00e5ff',
+    rightBlackFill: '#004770',
+    rightBlackTop: '#0077a8',
+    leftFill: '#e60028',
+    leftTop: '#ff4d6d',
+    leftBlackFill: '#6e0014',
+    leftBlackTop: '#a80020',
+    mutedFill: 'rgba(148, 148, 168, 0.22)',
+    whiteKey: '#f8f8fc',
+    whiteKeyBorder: '#2a2a38',
+    blackKey: '#0c0c12',
+    keyText: '#6e6e82',
+    middleC: '#e60028',
+    waitGlow: '#ffd000',
+    perfect: '#00e676',
+    great: '#00e5ff',
+    good: '#ffd000',
+    miss: '#ff1744',
+  };
+}
+
+function drawStarShape(ctx: CanvasRenderingContext2D, r: number) {
+  ctx.beginPath();
+  for (let i = 0; i < 5; i++) {
+    const outer = (i * 2 * Math.PI) / 5 - Math.PI / 2;
+    const inner = outer + Math.PI / 5;
+    if (i === 0) ctx.moveTo(Math.cos(outer) * r, Math.sin(outer) * r);
+    else ctx.lineTo(Math.cos(outer) * r, Math.sin(outer) * r);
+    ctx.lineTo(Math.cos(inner) * r * 0.45, Math.sin(inner) * r * 0.45);
+  }
+  ctx.closePath();
+  ctx.fill();
+}
+
+function drawHeartShape(ctx: CanvasRenderingContext2D, r: number) {
+  ctx.beginPath();
+  ctx.moveTo(0, r * 0.65);
+  ctx.bezierCurveTo(-r * 1.1, 0, -r * 0.9, -r * 0.9, 0, -r * 0.3);
+  ctx.bezierCurveTo(r * 0.9, -r * 0.9, r * 1.1, 0, 0, r * 0.65);
+  ctx.closePath();
+  ctx.fill();
+}
+
+function drawRoundedRect(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  w: number,
+  h: number,
+  r: number
+) {
+  const radius = Math.min(r, w / 2, h / 2);
+  ctx.beginPath();
+  ctx.moveTo(x + radius, y);
+  ctx.arcTo(x + w, y, x + w, y + h, radius);
+  ctx.arcTo(x + w, y + h, x, y + h, radius);
+  ctx.arcTo(x, y + h, x, y, radius);
+  ctx.arcTo(x, y, x + w, y, radius);
+  ctx.closePath();
+}
+
+export const PianoHighway: React.FC<PianoHighwayProps> = React.memo(({
+  song,
+  mode,
+  handMode,
+  playDifficulty,
+  sparkStyle,
+  tempo,
+  isPlaying,
+  seekTrigger,
+  restartSeq,
+  loopA,
+  loopB,
+  settings,
+  onTimeUpdate,
+  onStatsUpdate,
+  onSongComplete,
+  onMidiActivity,
+}) => {
+  const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const containerRef = useRef<HTMLDivElement | null>(null);
+
+  const activeNotes = React.useMemo(
+    () => (song ? buildDifficultyNotes(song.notes, mode === 'listen' ? 'expert' : playDifficulty) : []),
+    [song, playDifficulty, mode]
+  );
+
+  // Mutable simulation refs for zero-jank 60/120fps loop
+  const propsRef = useRef({
+    song,
+    activeNotes,
+    mode,
+    handMode,
+    playDifficulty,
+    sparkStyle,
+    tempo,
+    isPlaying,
+    loopA,
+    loopB,
+    settings,
+    onTimeUpdate,
+    onStatsUpdate,
+    onSongComplete,
+    onMidiActivity,
+  });
+  propsRef.current = {
+    song,
+    activeNotes,
+    mode,
+    handMode,
+    playDifficulty,
+    sparkStyle,
+    tempo,
+    isPlaying,
+    loopA,
+    loopB,
+    settings,
+    onTimeUpdate,
+    onStatsUpdate,
+    onSongComplete,
+    onMidiActivity,
+  };
+
+  const currentTimeRef = useRef<number>(-LEAD_IN_SECONDS);
+  const noteStatesRef = useRef<Map<string, NoteState>>(new Map());
+  const activeKeysRef = useRef<Map<number, { velocity: number; pressedAt: number }>>(new Map());
+  const waitHitIdsRef = useRef<Set<string>>(new Set());
+  const waitingMidisRef = useRef<Set<number>>(new Set());
+  const isWaitingRef = useRef<boolean>(false);
+  const completedRef = useRef<boolean>(false);
+  const sustainRef = useRef<boolean>(false);
+  const lastBeatIndexRef = useRef<number>(-999);
+  const keyLayoutRef = useRef<KeyRect[]>([]);
+  const keyMapRef = useRef<Map<number, KeyRect>>(new Map());
+  const layoutCacheRef = useRef<{
+    notesRef: NoteEvent[] | null;
+    mode: GameMode | null;
+    rangeSetting: AppSettings['keyboardRange'] | null;
+    cssW: number;
+    layout: KeyRect[];
+    keyMap: Map<number, KeyRect>;
+  }>({
+    notesRef: null,
+    mode: null,
+    rangeSetting: null,
+    cssW: 0,
+    layout: [],
+    keyMap: new Map(),
+  });
+  const scanIdxRef = useRef<number>(0);
+  const keyboardTopYRef = useRef<number>(0);
+  const pointerNotesRef = useRef<Map<number, number>>(new Map());
+
+  const particlesRef = useRef<Particle[]>([]);
+  const floatsRef = useRef<FloatingText[]>([]);
+  const ribbonsRef = useRef<FreePlayRibbon[]>([]);
+  const activeHoldsRef = useRef<
+    Map<string, { midi: number; endTime: number; nextTickTime: number }>
+  >(new Map());
+  const demoLitKeysRef = useRef<Map<number, number>>(new Map()); // midi -> songTime when key turns off
+
+  const statsRef = useRef<GameStats>({
+    score: 0,
+    combo: 0,
+    maxCombo: 0,
+    multiplier: 1,
+    perfect: 0,
+    great: 0,
+    good: 0,
+    miss: 0,
+    totalTargetNotes: 0,
+    hitNotes: 0,
+    accuracy: 100,
+    stars: 5,
+    lastJudgment: null,
+    lastJudgmentTime: 0,
+  });
+
+  const isTargetNote = (note: NoteEvent, hm: HandMode): boolean => {
+    if (note.backingOnly) return false;
+    if (hm === 'both') return true;
+    return note.hand === hm;
+  };
+
+  const resetSongState = (startTime = -LEAD_IN_SECONDS) => {
+    const curSong = propsRef.current.song;
+    const notes = propsRef.current.activeNotes;
+    const hm = propsRef.current.handMode;
+    currentTimeRef.current = startTime;
+    completedRef.current = false;
+    isWaitingRef.current = false;
+    waitingMidisRef.current.clear();
+    waitHitIdsRef.current.clear();
+    activeHoldsRef.current.clear();
+    demoLitKeysRef.current.clear();
+    lastBeatIndexRef.current = -999;
+    scanIdxRef.current = 0;
+    particlesRef.current = [];
+    floatsRef.current = [];
+
+    const map = new Map<string, NoteState>();
+    let targetCount = 0;
+    if (curSong) {
+      for (const n of notes) {
+        const alreadyPassed = n.time < startTime - 0.05;
+        map.set(n.id, {
+          status: alreadyPassed ? 'hit' : 'pending',
+          backingPlayed: alreadyPassed,
+        });
+        if (!alreadyPassed && isTargetNote(n, hm)) {
+          targetCount++;
+        }
+      }
+    }
+    noteStatesRef.current = map;
+
+    statsRef.current = {
+      score: 0,
+      combo: 0,
+      maxCombo: 0,
+      multiplier: 1,
+      perfect: 0,
+      great: 0,
+      good: 0,
+      miss: 0,
+      totalTargetNotes: targetCount,
+      hitNotes: 0,
+      accuracy: 100,
+      stars: 5,
+      lastJudgment: null,
+      lastJudgmentTime: 0,
+    };
+    propsRef.current.onStatsUpdate({ ...statsRef.current });
+    propsRef.current.onTimeUpdate(
+      Math.max(0, startTime),
+      curSong?.duration ?? 0,
+      false
+    );
+  };
+
+  // Reset when song, mode, handMode, playDifficulty, or restart button changes
+  useEffect(() => {
+    audioSynth.stopAll();
+    midiInput.stopAllOutputNotes();
+    resetSongState(-LEAD_IN_SECONDS);
+  }, [song?.id, mode, handMode, playDifficulty, restartSeq]);
+
+  // Silence any ringing backing/demo notes when paused or unmounted
+  useEffect(() => {
+    if (!isPlaying) {
+      audioSynth.stopAll();
+      midiInput.stopAllOutputNotes();
+    }
+  }, [isPlaying]);
+
+  useEffect(() => {
+    return () => {
+      audioSynth.stopAll();
+      midiInput.stopAllOutputNotes();
+    };
+  }, []);
+
+  // Handle manual seek bar scrubbing
+  useEffect(() => {
+    if (!seekTrigger) return;
+    audioSynth.stopAll();
+    midiInput.stopAllOutputNotes();
+    const curSong = propsRef.current.song;
+    const notes = propsRef.current.activeNotes;
+    currentTimeRef.current = seekTrigger.time;
+    completedRef.current = false;
+    isWaitingRef.current = false;
+    waitingMidisRef.current.clear();
+    waitHitIdsRef.current.clear();
+    activeHoldsRef.current.clear();
+    demoLitKeysRef.current.clear();
+    lastBeatIndexRef.current = -999;
+    scanIdxRef.current = 0;
+
+    if (curSong) {
+      for (const n of notes) {
+        const st = noteStatesRef.current.get(n.id);
+        if (!st) continue;
+        if (n.time >= seekTrigger.time - 0.08) {
+          st.status = 'pending';
+          st.backingPlayed = false;
+        } else {
+          st.status = 'hit';
+          st.backingPlayed = true;
+        }
+      }
+    }
+  }, [seekTrigger?.seq]);
+
+  // Spawn visual sparks + floating judgment text
+  const spawnHitEffects = (midi: number, color: string, label?: string) => {
+    const keyRect = keyMapRef.current.get(midi);
+    if (!keyRect) return;
+    const x = keyRect.centerX;
+    const y = keyboardTopYRef.current - 6;
+    const style = propsRef.current.sparkStyle;
+    const confettiPalette = ['#ff1744', '#00e5ff', '#ffd000', '#00e676', '#a855f7', '#ff6d00'];
+    const firePalette = ['#fff176', '#ffca28', '#ff7043', '#e60028'];
+
+    const count = style === 'confetti' ? 14 : style === 'fire' ? 15 : 11;
+    if (particlesRef.current.length > 100) {
+      particlesRef.current.splice(0, particlesRef.current.length - 100);
+    }
+    for (let i = 0; i < count; i++) {
+      const angle =
+        style === 'fire'
+          ? -Math.PI * (0.35 + Math.random() * 0.3)
+          : -Math.PI * (0.12 + Math.random() * 0.76);
+      const speed =
+        style === 'fire' ? 75 + Math.random() * 140 : 90 + Math.random() * 210;
+      const pColor =
+        style === 'confetti'
+          ? confettiPalette[i % confettiPalette.length]
+          : style === 'fire'
+            ? firePalette[i % firePalette.length]
+            : style === 'hearts'
+              ? i % 2 === 0
+                ? '#ff4d6d'
+                : color
+              : color;
+
+      particlesRef.current.push({
+        x: x + (Math.random() - 0.5) * 10,
+        y,
+        vx: Math.cos(angle) * speed,
+        vy: Math.sin(angle) * speed,
+        rot: Math.random() * Math.PI * 2,
+        vrot: (Math.random() - 0.5) * 10,
+        life: 0,
+        maxLife: 0.45 + Math.random() * 0.28,
+        size: style === 'stars' || style === 'hearts' ? 4.5 + Math.random() * 4 : 3 + Math.random() * 3.5,
+        color: pColor,
+        style,
+      });
+    }
+
+    if (label) {
+      floatsRef.current.push({
+        x,
+        y: y - 16,
+        text: label,
+        color,
+        life: 0,
+        maxLife: 0.72,
+      });
+    }
+  };
+
+  const applyJudgment = (judgment: HitJudgment, midi?: number) => {
+    const st = statsRef.current;
+    const colors = getThemeColors(propsRef.current.settings.theme);
+
+    if (judgment === 'miss') {
+      st.miss += 1;
+      st.combo = 0;
+      st.multiplier = 1;
+    } else {
+      st.hitNotes += 1;
+      st.combo += 1;
+      if (st.combo > st.maxCombo) st.maxCombo = st.combo;
+      st.multiplier = st.combo >= 50 ? 4 : st.combo >= 25 ? 3 : st.combo >= 10 ? 2 : 1;
+
+      const diffBonus = PLAY_DIFFICULTY_INFO[propsRef.current.playDifficulty].scoreBonus;
+      if (judgment === 'perfect') {
+        st.perfect += 1;
+        st.score += Math.round(300 * st.multiplier * diffBonus);
+      } else if (judgment === 'great') {
+        st.great += 1;
+        st.score += Math.round(200 * st.multiplier * diffBonus);
+      } else {
+        st.good += 1;
+        st.score += Math.round(100 * st.multiplier * diffBonus);
+      }
+    }
+
+    const judged = st.perfect + st.great + st.good + st.miss;
+    if (judged > 0) {
+      const weighted = st.perfect * 1.0 + st.great * 0.8 + st.good * 0.55;
+      st.accuracy = Math.round((weighted / judged) * 100);
+      st.stars = computeStars(st.accuracy);
+    }
+    st.lastJudgment = judgment;
+    st.lastJudgmentTime = performance.now();
+
+    if (midi !== undefined) {
+      const labelMap: Record<HitJudgment, string> = {
+        perfect: 'PERFECT',
+        great: 'GREAT',
+        good: 'GOOD',
+        miss: 'MISS',
+      };
+      const colorMap: Record<HitJudgment, string> = {
+        perfect: colors.perfect,
+        great: colors.great,
+        good: colors.good,
+        miss: colors.miss,
+      };
+      if (judgment === 'miss') {
+        const keyRect = keyMapRef.current.get(midi);
+        if (keyRect) {
+          floatsRef.current.push({
+            x: keyRect.centerX,
+            y: keyboardTopYRef.current - 22,
+            text: 'MISS',
+            color: colors.miss,
+            life: 0,
+            maxLife: 0.65,
+          });
+        }
+      } else {
+        spawnHitEffects(midi, colorMap[judgment], labelMap[judgment]);
+      }
+    }
+
+    propsRef.current.onStatsUpdate({ ...st });
+  };
+
+  // Subscribe to live MIDI + Keyboard + Touch input
+  useEffect(() => {
+    const unsub = midiInput.subscribe((ev) => {
+      const {
+        song: curSong,
+        activeNotes: notes,
+        mode: curMode,
+        handMode: hm,
+        tempo: curTempo,
+        settings: curSettings,
+      } = propsRef.current;
+
+      if (ev.type === 'sustain') {
+        sustainRef.current = Boolean(ev.sustain);
+        audioSynth.setSustain(Boolean(ev.sustain));
+        propsRef.current.onMidiActivity?.({
+          noteName: ev.sustain ? 'Sustain ON' : 'Sustain OFF',
+          velocity: 0,
+          sustain: Boolean(ev.sustain),
+        });
+        return;
+      }
+
+      if (ev.midi === undefined) return;
+      const midi = ev.midi;
+      const vel = ev.velocity ?? 0.78;
+      const colors = getThemeColors(curSettings.theme);
+      const useRainbow = shouldUseRainbow(
+        curSettings.noteColorMode,
+        propsRef.current.playDifficulty,
+        curMode
+      );
+
+      if (ev.type === 'noteon') {
+        activeKeysRef.current.set(midi, { velocity: vel, pressedAt: ev.timestamp });
+        propsRef.current.onMidiActivity?.({
+          noteName: midiToName(midi),
+          velocity: Math.round(vel * 127),
+          sustain: sustainRef.current,
+        });
+
+        // Sound output: play Web Audio if synthForPlayer is enabled OR if input is virtual touch/keyboard
+        if (curSettings.synthForPlayer || ev.source === 'keyboard' || ev.source === 'touch') {
+          audioSynth.noteOn(midi, vel, 'player');
+        }
+
+        if (curMode === 'freeplay') {
+          const useRb = shouldUseRainbow(curSettings.noteColorMode, propsRef.current.playDifficulty, curMode);
+          const ribbonColor = useRb
+            ? getRainbowPitch(midi).fill
+            : midi >= 60
+              ? colors.rightTop
+              : colors.leftTop;
+          ribbonsRef.current.push({
+            midi,
+            startPerf: performance.now(),
+            endPerf: null,
+            color: ribbonColor,
+          });
+          spawnHitEffects(midi, ribbonColor);
+          return;
+        }
+
+        if (!curSong || curMode === 'listen') return;
+        const nowSongTime = currentTimeRef.current;
+
+        // WAIT MODE hit check: match against waiting chord notes (or slightly upcoming note)
+        if (curMode === 'wait') {
+          let matchedNote: NoteEvent | null = null;
+          let bestDelta = Infinity;
+          for (const n of notes) {
+            if (!isTargetNote(n, hm)) continue;
+            const st = noteStatesRef.current.get(n.id);
+            if (!st || st.status !== 'pending') continue;
+            if (n.midi !== midi) continue;
+            const delta = Math.abs(n.time - nowSongTime);
+            // Generous window in wait mode so fast learners can play slightly ahead seamlessly
+            if (delta <= 0.24 && delta < bestDelta) {
+              bestDelta = delta;
+              matchedNote = n;
+            }
+          }
+          if (matchedNote) {
+            const st = noteStatesRef.current.get(matchedNote.id)!;
+            st.status = 'hit';
+            st.judgment = 'perfect';
+            waitHitIdsRef.current.add(matchedNote.id);
+            applyJudgment('perfect', midi);
+          } else {
+            // Subtle key feedback even if wrong key
+            spawnHitEffects(midi, 'rgba(148, 163, 184, 0.7)');
+          }
+          return;
+        }
+
+        // ARCADE MODE hit check: difficulty-scaled timing windows
+        const diffInfo = PLAY_DIFFICULTY_INFO[propsRef.current.playDifficulty];
+        const win = diffInfo.windows;
+        const maxWindowSongSec = (win.goodMs / 1000) * curTempo;
+        let bestNote: NoteEvent | null = null;
+        let bestRealDelta = Infinity;
+
+        for (const n of notes) {
+          if (n.midi !== midi || !isTargetNote(n, hm)) continue;
+          const st = noteStatesRef.current.get(n.id);
+          if (!st || st.status !== 'pending') continue;
+          const songDelta = Math.abs(n.time - nowSongTime);
+          if (songDelta <= maxWindowSongSec) {
+            const realDeltaMs = (songDelta / Math.max(0.2, curTempo)) * 1000;
+            if (realDeltaMs < bestRealDelta) {
+              bestRealDelta = realDeltaMs;
+              bestNote = n;
+            }
+          }
+        }
+
+        if (bestNote) {
+          const st = noteStatesRef.current.get(bestNote.id)!;
+          let judgment: HitJudgment = 'good';
+          if (bestRealDelta <= win.perfectMs) judgment = 'perfect';
+          else if (bestRealDelta <= win.greatMs) judgment = 'great';
+          st.status = 'hit';
+          st.judgment = judgment;
+          applyJudgment(judgment, midi);
+
+          // Register long notes (>= 0.55s) for Guitar Hero-style sustain/hold bonus ticks
+          if (bestNote.duration >= 0.55) {
+            activeHoldsRef.current.set(bestNote.id, {
+              midi: bestNote.midi,
+              endTime: bestNote.time + bestNote.duration,
+              nextTickTime: Math.max(nowSongTime, bestNote.time) + 0.18,
+            });
+          }
+        } else if (
+          win.penalizeWrongKey &&
+          propsRef.current.isPlaying &&
+          nowSongTime >= -0.25 &&
+          nowSongTime <= curSong.duration
+        ) {
+          // Wrong-key press on Med/Hard/Expert breaks combo (prevents mashing exploit)
+          const st = statsRef.current;
+          if (st.combo > 0) {
+            st.combo = 0;
+            st.multiplier = 1;
+            propsRef.current.onStatsUpdate({ ...st });
+          }
+          const keyRect = keyMapRef.current.get(midi);
+          if (keyRect) {
+            floatsRef.current.push({
+              x: keyRect.centerX,
+              y: keyboardTopYRef.current - 20,
+              text: '✕',
+              color: colors.miss,
+              life: 0,
+              maxLife: 0.45,
+            });
+          }
+        }
+      } else if (ev.type === 'noteoff') {
+        activeKeysRef.current.delete(midi);
+        if (curSettings.synthForPlayer || ev.source === 'keyboard' || ev.source === 'touch') {
+          audioSynth.noteOff(midi, 'player');
+        }
+        // Close any open freeplay ribbon
+        if (curMode === 'freeplay') {
+          for (let i = ribbonsRef.current.length - 1; i >= 0; i--) {
+            const r = ribbonsRef.current[i];
+            if (r.midi === midi && r.endPerf === null) {
+              r.endPerf = performance.now();
+              break;
+            }
+          }
+        }
+      }
+    });
+
+    return unsub;
+  }, []);
+
+  // Main 60/120fps Canvas Render & Timing Loop
+  useEffect(() => {
+    let rafId = 0;
+    let lastFrame = performance.now();
+    let lastUiSync = 0;
+
+    const tick = (now: number) => {
+      const dt = Math.min(0.15, Math.max(0, (now - lastFrame) / 1000));
+      lastFrame = now;
+
+      const {
+        song: curSong,
+        activeNotes: notes,
+        mode: curMode,
+        handMode: hm,
+        tempo: curTempo,
+        isPlaying: playing,
+        loopA: la,
+        loopB: lb,
+        settings: curSettings,
+      } = propsRef.current;
+
+      const canvas = canvasRef.current;
+      const container = containerRef.current;
+      if (!canvas || !container) {
+        rafId = requestAnimationFrame(tick);
+        return;
+      }
+
+      // Sync canvas pixel size with container & devicePixelRatio (capped at 1.5 for silky 60fps on 2560x1600 tablets)
+      const dpr = Math.min(window.devicePixelRatio || 1, 1.5);
+      const cssW = container.clientWidth;
+      const cssH = container.clientHeight;
+      if (cssW === 0 || cssH === 0) {
+        rafId = requestAnimationFrame(tick);
+        return;
+      }
+      const targetW = Math.floor(cssW * dpr);
+      const targetH = Math.floor(cssH * dpr);
+      if (canvas.width !== targetW || canvas.height !== targetH) {
+        canvas.width = targetW;
+        canvas.height = targetH;
+      }
+
+      const ctx = canvas.getContext('2d', { alpha: false });
+      if (!ctx) {
+        rafId = requestAnimationFrame(tick);
+        return;
+      }
+      ctx.save();
+      ctx.scale(dpr, dpr);
+
+      const colors = getThemeColors(curSettings.theme);
+      const useRainbow = shouldUseRainbow(
+        curSettings.noteColorMode,
+        propsRef.current.playDifficulty,
+        curMode
+      );
+
+      // Compute layout proportions (piano occupies bottom 25%, clamped cleanly for tablets)
+      const pianoH = Math.max(96, Math.min(168, cssH * 0.25));
+      const strikeY = cssH - pianoH;
+      keyboardTopYRef.current = strikeY;
+
+      // Reuse cached keyboard layout unless song notes, mode, range setting, or width changed
+      const cache = layoutCacheRef.current;
+      if (
+        cache.notesRef !== notes ||
+        cache.mode !== curMode ||
+        cache.rangeSetting !== curSettings.keyboardRange ||
+        cache.cssW !== cssW
+      ) {
+        const range = computeKeyboardRange(
+          curMode === 'freeplay' ? [] : notes.filter((n) => !n.backingOnly),
+          curMode === 'freeplay' ? '88' : curSettings.keyboardRange
+        );
+        const built = buildKeyLayout(range.minMidi, range.maxMidi, cssW);
+        const map = new Map<number, KeyRect>();
+        for (const k of built) map.set(k.midi, k);
+        cache.notesRef = notes;
+        cache.mode = curMode;
+        cache.rangeSetting = curSettings.keyboardRange;
+        cache.cssW = cssW;
+        cache.layout = built;
+        cache.keyMap = map;
+      }
+      const layout = cache.layout;
+      const keyMap = cache.keyMap;
+      keyLayoutRef.current = layout;
+      keyMapRef.current = keyMap;
+
+      // ---- 1. UPDATE SONG CLOCK & GAMEPLAY ----
+      waitingMidisRef.current.clear();
+      isWaitingRef.current = false;
+
+      if (curSong && curMode !== 'freeplay' && playing && !completedRef.current) {
+        let canAdvance = true;
+
+        if (curMode === 'wait') {
+          // Find earliest pending target note
+          let earliest: NoteEvent | null = null;
+          for (const n of notes) {
+            if (!isTargetNote(n, hm)) continue;
+            const st = noteStatesRef.current.get(n.id);
+            if (st && st.status === 'pending') {
+              earliest = n;
+              break;
+            }
+          }
+
+          if (earliest && currentTimeRef.current >= earliest.time) {
+            // Pause right on earliest note's strike time and collect full chord cluster
+            currentTimeRef.current = earliest.time;
+            canAdvance = false;
+            isWaitingRef.current = true;
+            for (const n of notes) {
+              if (!isTargetNote(n, hm)) continue;
+              const st = noteStatesRef.current.get(n.id);
+              if (!st || st.status !== 'pending') continue;
+              if (n.time - earliest.time <= 0.065) {
+                waitingMidisRef.current.add(n.midi);
+              } else {
+                break;
+              }
+            }
+          }
+        }
+
+        if (canAdvance) {
+          const prevTime = currentTimeRef.current;
+          currentTimeRef.current += dt * curTempo;
+
+          // Metronome click
+          if (curSettings.metronome && curSong.bpm > 0 && currentTimeRef.current >= -1.5) {
+            const beatSec = 60 / curSong.bpm;
+            const beatIdx = Math.floor(currentTimeRef.current / beatSec);
+            if (beatIdx !== lastBeatIndexRef.current) {
+              lastBeatIndexRef.current = beatIdx;
+              audioSynth.playMetronomeClick(((beatIdx % 4) + 4) % 4 === 0);
+            }
+          }
+
+          // Advance moving scan window past long-finished notes (O(visible) instead of O(all notes))
+          let scanIdx = scanIdxRef.current;
+          const pruneBefore = currentTimeRef.current - 3.5;
+          while (scanIdx < notes.length && notes[scanIdx].time + notes[scanIdx].duration < pruneBefore) {
+            scanIdx++;
+          }
+          scanIdxRef.current = scanIdx;
+
+          // LISTEN / DEMO MODE: auto-play every note in the song (through Roland speakers via USB if connected, else tablet synth)
+          const usePianoSpeakers =
+            curSettings.playBackingOnPiano !== false && midiInput.hasUsbMidiOutput();
+          const rolandCh = curSettings.rolandMidiChannel ?? 4;
+
+          if (curMode === 'listen') {
+            for (let i = scanIdx; i < notes.length; i++) {
+              const n = notes[i];
+              if (n.time > currentTimeRef.current + 0.02) break;
+              if (!isTargetNote(n, hm)) continue;
+              const st = noteStatesRef.current.get(n.id);
+              if (!st || st.backingPlayed) continue;
+              if (n.time >= prevTime - 0.16 && n.time <= currentTimeRef.current) {
+                st.backingPlayed = true;
+                st.status = 'hit';
+                const durSec = Math.max(0.09, n.duration / curTempo);
+                if (usePianoSpeakers) {
+                  midiInput.playOutputNote(n.midi, n.velocity * 0.92, durSec, rolandCh);
+                } else {
+                  audioSynth.noteOn(n.midi, n.velocity * 0.9, 'backing', durSec);
+                }
+                demoLitKeysRef.current.set(
+                  n.midi,
+                  Math.max(demoLitKeysRef.current.get(n.midi) ?? 0, n.time + n.duration)
+                );
+              }
+            }
+          }
+
+          // Backing automatic playback (for muted hand OR notes simplified out in Easy/Medium/Hard)
+          if (curMode !== 'listen' && curSettings.backingHandAudio) {
+            for (let i = scanIdx; i < notes.length; i++) {
+              const n = notes[i];
+              if (n.time > currentTimeRef.current + 0.02) break;
+              if (isTargetNote(n, hm)) continue;
+              const st = noteStatesRef.current.get(n.id);
+              if (!st || st.backingPlayed) continue;
+              if (n.time >= prevTime - 0.16 && n.time <= currentTimeRef.current) {
+                st.backingPlayed = true;
+                const durSec = Math.max(0.09, n.duration / curTempo);
+                if (usePianoSpeakers) {
+                  midiInput.playOutputNote(n.midi, n.velocity * 0.62, durSec, rolandCh);
+                } else {
+                  audioSynth.noteOn(n.midi, n.velocity * 0.55, 'backing', durSec);
+                }
+              }
+            }
+          }
+
+          // Arcade mode miss detection (difficulty-scaled) & hold-note sustain ticks
+          if (curMode === 'arcade') {
+            const diffInfo = PLAY_DIFFICULTY_INFO[propsRef.current.playDifficulty];
+            const missThreshold = (diffInfo.windows.missMs / 1000) * curTempo;
+            const missCutoff = currentTimeRef.current - missThreshold;
+            for (let i = scanIdx; i < notes.length; i++) {
+              const n = notes[i];
+              if (n.time > missCutoff) break;
+              if (!isTargetNote(n, hm)) continue;
+              const st = noteStatesRef.current.get(n.id);
+              if (!st || st.status !== 'pending') continue;
+              st.status = 'missed';
+              st.judgment = 'miss';
+              applyJudgment('miss', n.midi);
+            }
+
+            // Award hold bonus points while holding key (or Roland sustain pedal) on long notes
+            let holdScored = false;
+            for (const [id, hold] of activeHoldsRef.current.entries()) {
+              const held = activeKeysRef.current.has(hold.midi) || sustainRef.current;
+              if (!held || currentTimeRef.current >= hold.endTime) {
+                activeHoldsRef.current.delete(id);
+                continue;
+              }
+              if (currentTimeRef.current >= hold.nextTickTime) {
+                hold.nextTickTime += 0.18;
+                const st = statsRef.current;
+                st.score += Math.round(25 * st.multiplier * diffInfo.scoreBonus);
+                holdScored = true;
+                const keyRect = keyMapRef.current.get(hold.midi);
+                if (keyRect) {
+                  particlesRef.current.push({
+                    x: keyRect.centerX + (Math.random() - 0.5) * 10,
+                    y: keyboardTopYRef.current - 6,
+                    vx: (Math.random() - 0.5) * 45,
+                    vy: -(50 + Math.random() * 65),
+                    rot: Math.random() * Math.PI * 2,
+                    vrot: 4,
+                    life: 0,
+                    maxLife: 0.35,
+                    size: 3.5,
+                    color: '#ffd000',
+                    style: propsRef.current.sparkStyle,
+                  });
+                }
+              }
+            }
+            if (holdScored) {
+              propsRef.current.onStatsUpdate({ ...statsRef.current });
+            }
+          }
+
+          // A-B Loop wrap
+          if (la !== null && lb !== null && lb > la + 0.5 && currentTimeRef.current >= lb) {
+            currentTimeRef.current = la;
+            lastBeatIndexRef.current = -999;
+            scanIdxRef.current = 0;
+            for (const n of notes) {
+              if (n.time >= la - 0.05 && n.time <= lb + 0.05) {
+                const st = noteStatesRef.current.get(n.id);
+                if (st) {
+                  st.status = 'pending';
+                  st.backingPlayed = false;
+                }
+              }
+            }
+          }
+
+          // Song completion check
+          if (currentTimeRef.current >= curSong.duration + 1.1) {
+            completedRef.current = true;
+            propsRef.current.onSongComplete({ ...statsRef.current });
+          }
+        }
+      }
+
+      // Sync progress bar to React at ~8fps (smooth slider, minimal React overhead)
+      if (now - lastUiSync > 120) {
+        lastUiSync = now;
+        propsRef.current.onTimeUpdate(
+          Math.max(0, currentTimeRef.current),
+          curSong?.duration ?? 0,
+          isWaitingRef.current
+        );
+      }
+
+      // ---- 2. DRAW HIGHWAY BACKGROUND & LANES ----
+      const bgGrad = ctx.createLinearGradient(0, 0, 0, strikeY);
+      bgGrad.addColorStop(0, colors.bgTop);
+      bgGrad.addColorStop(1, colors.bgBottom);
+      ctx.fillStyle = bgGrad;
+      ctx.fillRect(0, 0, cssW, strikeY);
+
+      // Subtle vertical lanes aligned with black keys & C-octave boundaries
+      for (const k of layout) {
+        if (k.isBlack) {
+          ctx.fillStyle = colors.blackLane;
+          ctx.fillRect(k.x, 0, k.width, strikeY);
+        } else if (((k.midi % 12) + 12) % 12 === 0) {
+          ctx.strokeStyle = colors.octaveLine;
+          ctx.lineWidth = k.midi === 60 ? 1.5 : 1;
+          ctx.beginPath();
+          ctx.moveTo(k.x, 0);
+          ctx.lineTo(k.x, strikeY);
+          ctx.stroke();
+        }
+      }
+
+      // Scrolling horizontal beat / measure lines
+      const lookahead = curSettings.lookaheadSeconds;
+      const pxPerSec = strikeY / lookahead;
+      if (curSong && curMode !== 'freeplay' && curSong.bpm > 0) {
+        const beatSec = 60 / curSong.bpm;
+        const tStart = currentTimeRef.current;
+        const tEnd = tStart + lookahead;
+        const firstBeat = Math.max(0, Math.floor(tStart / beatSec));
+        const lastBeat = Math.ceil(tEnd / beatSec);
+
+        for (let b = firstBeat; b <= lastBeat; b++) {
+          const bt = b * beatSec;
+          const y = strikeY - (bt - tStart) * pxPerSec;
+          if (y < 0 || y > strikeY) continue;
+          const isMeasure = b % 4 === 0;
+          ctx.strokeStyle = isMeasure ? colors.octaveLine : colors.beatLine;
+          ctx.lineWidth = isMeasure ? 1.25 : 0.75;
+          ctx.beginPath();
+          ctx.moveTo(0, y);
+          ctx.lineTo(cssW, y);
+          ctx.stroke();
+        }
+
+        // Loop A-B visual markers on highway
+        const drawLoopLine = (t: number, tag: string) => {
+          const y = strikeY - (t - tStart) * pxPerSec;
+          if (y < 0 || y > strikeY) return;
+          ctx.save();
+          ctx.strokeStyle = '#fbbf24';
+          ctx.setLineDash([8, 6]);
+          ctx.lineWidth = 2;
+          ctx.beginPath();
+          ctx.moveTo(0, y);
+          ctx.lineTo(cssW, y);
+          ctx.stroke();
+          ctx.fillStyle = '#fbbf24';
+          ctx.font = 'bold 12px system-ui, sans-serif';
+          ctx.fillText(`LOOP ${tag}`, 10, y - 5);
+          ctx.restore();
+        };
+        if (la !== null) drawLoopLine(la, 'A');
+        if (lb !== null) drawLoopLine(lb, 'B');
+      }
+
+      // ---- 3. DRAW FALLING NOTE BARS (OR FREE PLAY RIBBONS) ----
+      if (curMode === 'freeplay') {
+        const ribbonSpeed = 190; // px per second upward
+        const nowPerf = performance.now();
+        ribbonsRef.current = ribbonsRef.current.filter((r) => {
+          const endP = r.endPerf ?? nowPerf;
+          const bottomY = strikeY - ((nowPerf - endP) / 1000) * ribbonSpeed;
+          return bottomY > -20;
+        });
+
+        for (const r of ribbonsRef.current) {
+          const keyRect = keyMap.get(r.midi);
+          if (!keyRect) continue;
+          const endP = r.endPerf ?? nowPerf;
+          const topY = strikeY - ((nowPerf - r.startPerf) / 1000) * ribbonSpeed;
+          const bottomY = strikeY - ((nowPerf - endP) / 1000) * ribbonSpeed;
+          const barH = Math.max(10, bottomY - topY);
+          const pad = keyRect.isBlack ? 1 : 2.5;
+          const barW = Math.max(6, keyRect.width - pad * 2);
+
+          ctx.save();
+          ctx.shadowColor = r.color;
+          ctx.shadowBlur = curSettings.theme === 'neon' ? 14 : 4;
+          ctx.fillStyle = r.color;
+          drawRoundedRect(ctx, keyRect.x + pad, topY, barW, barH, 6);
+          ctx.fill();
+          ctx.restore();
+        }
+      } else if (curSong) {
+        const tNow = currentTimeRef.current;
+        const tVisibleEnd = tNow + lookahead + 0.5;
+        const renderStart = scanIdxRef.current;
+
+        // Clip ONCE for all falling note bars (instead of 50-110 clips per frame!)
+        ctx.save();
+        ctx.beginPath();
+        ctx.rect(0, 0, cssW, strikeY);
+        ctx.clip();
+
+        // Render white-key bars first, then black-key bars on top so chords stay crisp
+        for (const passBlack of [false, true]) {
+          const strokeColor = passBlack ? 'rgba(0, 0, 0, 0.78)' : 'rgba(255, 255, 255, 0.36)';
+          const strokeWidth = passBlack ? 1.5 : 1;
+
+          for (let i = renderStart; i < notes.length; i++) {
+            const n = notes[i];
+            if (n.time > tVisibleEnd) break; // notes are sorted by time
+            if (n.time + n.duration < tNow - 0.35) continue;
+            if (n.backingOnly) continue; // Keep simplified Easy/Med/Hard highways ultra clean!
+            const keyRect = keyMap.get(n.midi);
+            if (!keyRect || keyRect.isBlack !== passBlack) continue;
+
+            const st = noteStatesRef.current.get(n.id);
+            const target = isTargetNote(n, hm);
+
+            const bottomY = strikeY - (n.time - tNow) * pxPerSec;
+            const barH = Math.max(16, n.duration * pxPerSec - 3);
+            const topY = bottomY - barH;
+            if (bottomY < 0 || topY > strikeY) continue;
+
+            const pad = passBlack ? 1 : 2.5;
+            const x = keyRect.x + pad;
+            const w = Math.max(7, keyRect.width - pad * 2);
+
+            let fill = n.hand === 'right'
+              ? (passBlack ? colors.rightBlackFill : colors.rightFill)
+              : (passBlack ? colors.leftBlackFill : colors.leftFill);
+            let highlight = n.hand === 'right'
+              ? (passBlack ? colors.rightBlackTop : colors.rightTop)
+              : (passBlack ? colors.leftBlackTop : colors.leftTop);
+            let useDarkLabel = false;
+
+            if (useRainbow && target) {
+              const rb = getRainbowPitch(n.midi);
+              fill = rb.fill;
+              highlight = rb.top;
+              useDarkLabel = Boolean(rb.darkText);
+            }
+
+            if (!target) {
+              fill = colors.mutedFill;
+              highlight = colors.mutedFill;
+            }
+
+            ctx.globalAlpha =
+              st?.status === 'missed'
+                ? 0.28
+                : st?.status === 'hit'
+                  ? 0.45
+                  : !target
+                    ? 0.55
+                    : 1;
+
+            // Fast solid fill + crisp bright top cap (zero per-note shadowBlur / gradient allocations)
+            const rad = Math.min(6, w / 2.2);
+            ctx.fillStyle = fill;
+            drawRoundedRect(ctx, x, topY, w, barH, rad);
+            ctx.fill();
+
+            // Crisp Persona-style bright cap strip on leading edge
+            if (target && barH >= 10) {
+              ctx.fillStyle = highlight;
+              ctx.fillRect(x + 1, topY + 1, Math.max(2, w - 2), Math.min(5, barH * 0.28));
+            }
+
+            ctx.strokeStyle = strokeColor;
+            ctx.lineWidth = strokeWidth;
+            ctx.stroke();
+
+            // Optional note label inside bar
+            if (curSettings.showNoteLabels && w >= 16 && barH >= 20 && target) {
+              ctx.fillStyle = useDarkLabel ? '#0e0e14' : '#ffffff';
+              ctx.font = `700 ${Math.min(12, Math.floor(w * 0.52))}px system-ui, sans-serif`;
+              ctx.textAlign = 'center';
+              ctx.textBaseline = 'bottom';
+              const labelY = Math.min(bottomY - 4, strikeY - 4);
+              if (labelY - topY >= 14) {
+                ctx.fillText(midiToShortName(n.midi), x + w / 2, labelY);
+              }
+            }
+          }
+        }
+        ctx.restore();
+      }
+
+      // ---- 4. STRIKE LINE RAIL ----
+      ctx.fillStyle = isWaitingRef.current ? colors.waitGlow : colors.strikeLine;
+      ctx.fillRect(0, strikeY - 4, cssW, 4);
+
+      // ---- 5. UPDATE & DRAW PARTICLES + FLOATING JUDGMENTS ----
+      particlesRef.current = particlesRef.current.filter((p) => {
+        p.life += dt;
+        if (p.life >= p.maxLife) return false;
+        p.x += p.vx * dt;
+        p.y += p.vy * dt;
+        p.rot += p.vrot * dt;
+        p.vy += (p.style === 'fire' ? -90 : p.style === 'hearts' ? 80 : 400) * dt;
+        const alpha = 1 - p.life / p.maxLife;
+        const r = p.size * (0.45 + 0.55 * alpha);
+        ctx.save();
+        ctx.globalAlpha = alpha;
+        ctx.translate(p.x, p.y);
+        ctx.rotate(p.rot);
+        ctx.fillStyle = p.color;
+        if (p.style === 'stars') {
+          drawStarShape(ctx, r * 1.25);
+        } else if (p.style === 'hearts') {
+          ctx.rotate(-p.rot * 0.8);
+          drawHeartShape(ctx, r * 1.15);
+        } else if (p.style === 'confetti') {
+          ctx.fillRect(-r, -r * 0.55, r * 2, r * 1.1);
+        } else {
+          ctx.beginPath();
+          ctx.arc(0, 0, r, 0, Math.PI * 2);
+          ctx.fill();
+        }
+        ctx.restore();
+        return true;
+      });
+
+      floatsRef.current = floatsRef.current.filter((f) => {
+        f.life += dt;
+        if (f.life >= f.maxLife) return false;
+        f.y -= 34 * dt;
+        const alpha = 1 - Math.pow(f.life / f.maxLife, 1.8);
+        ctx.save();
+        ctx.globalAlpha = alpha;
+        ctx.font = '800 13px system-ui, sans-serif';
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillStyle = f.color;
+        ctx.fillText(f.text, f.x, f.y);
+        ctx.restore();
+        return true;
+      });
+
+      // ---- 6. DRAW VIRTUAL PIANO KEYBOARD ----
+      // Expire finished demo-lit keys
+      if (curMode === 'listen') {
+        for (const [m, endT] of demoLitKeysRef.current.entries()) {
+          if (currentTimeRef.current >= endT) demoLitKeysRef.current.delete(m);
+        }
+      }
+
+      // White keys (reuse ONE shared gradient instead of allocating 52 per frame!)
+      const whiteKeyGrad = ctx.createLinearGradient(0, strikeY, 0, strikeY + pianoH);
+      whiteKeyGrad.addColorStop(0, '#eef2f7');
+      whiteKeyGrad.addColorStop(0.15, colors.whiteKey);
+      whiteKeyGrad.addColorStop(1, '#e2e8f0');
+      const waitPulseWhite = `rgba(251, 191, 36, ${0.35 + (0.55 + 0.45 * Math.sin(now * 0.01)) * 0.45})`;
+
+      ctx.lineWidth = 1;
+      ctx.strokeStyle = colors.whiteKeyBorder;
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'bottom';
+
+      for (const k of layout) {
+        if (k.isBlack) continue;
+        const active =
+          activeKeysRef.current.has(k.midi) ||
+          (curMode === 'listen' && demoLitKeysRef.current.has(k.midi));
+        const waiting = waitingMidisRef.current.has(k.midi);
+        const rb = getRainbowPitch(k.midi);
+
+        if (active) {
+          ctx.fillStyle = useRainbow
+            ? rb.fill
+            : k.midi >= 60
+              ? colors.rightTop
+              : colors.leftTop;
+        } else if (waiting) {
+          ctx.fillStyle = waitPulseWhite;
+        } else {
+          ctx.fillStyle = whiteKeyGrad;
+        }
+
+        drawRoundedRect(ctx, k.x + 0.5, strikeY, k.width - 1, pianoH - 1, 5);
+        ctx.fill();
+        ctx.stroke();
+
+        // Matching Chroma-Notes rainbow guide strip at the bottom of each white key
+        if (useRainbow && !active) {
+          ctx.fillStyle = rb.fill;
+          ctx.fillRect(k.x + 2, strikeY + pianoH - 8, Math.max(2, k.width - 4), 6);
+        }
+
+        // Mark Middle C (C4) and octave Cs cleanly
+        const labelBottomOffset = useRainbow ? 12 : 7;
+        if (k.midi === 60) {
+          ctx.fillStyle = active ? '#ffffff' : useRainbow ? rb.fill : colors.middleC;
+          ctx.beginPath();
+          ctx.arc(k.centerX, strikeY + pianoH - (labelBottomOffset + 19), 3.5, 0, Math.PI * 2);
+          ctx.fill();
+        }
+        if (((k.midi % 12) + 12) % 12 === 0 && k.width >= 14) {
+          ctx.fillStyle = active ? '#ffffff' : k.midi === 60 ? (useRainbow ? rb.fill : colors.middleC) : colors.keyText;
+          ctx.font = k.midi === 60 ? '700 11px system-ui, sans-serif' : '600 10px system-ui, sans-serif';
+          ctx.fillText(midiToName(k.midi), k.centerX, strikeY + pianoH - labelBottomOffset);
+        } else if (curSettings.showNoteLabels && k.width >= 24) {
+          ctx.fillStyle = active ? (useRainbow && rb.darkText ? '#0e0e14' : '#ffffff') : colors.keyText;
+          ctx.font = '600 9.5px system-ui, sans-serif';
+          ctx.fillText(midiToShortName(k.midi), k.centerX, strikeY + pianoH - (labelBottomOffset + 1));
+        }
+      }
+
+      // Black keys (reuse ONE shared gradient, zero per-key shadowBlur!)
+      const blackH = pianoH * 0.61;
+      const blackKeyGrad = ctx.createLinearGradient(0, strikeY, 0, strikeY + blackH);
+      blackKeyGrad.addColorStop(0, '#334155');
+      blackKeyGrad.addColorStop(0.25, colors.blackKey);
+      blackKeyGrad.addColorStop(1, '#020617');
+      const waitPulseBlack = `rgba(251, 191, 36, ${0.55 + (0.6 + 0.4 * Math.sin(now * 0.01)) * 0.45})`;
+
+      ctx.strokeStyle = 'rgba(255, 255, 255, 0.14)';
+      ctx.lineWidth = 0.8;
+
+      for (const k of layout) {
+        if (!k.isBlack) continue;
+        const active =
+          activeKeysRef.current.has(k.midi) ||
+          (curMode === 'listen' && demoLitKeysRef.current.has(k.midi));
+        const waiting = waitingMidisRef.current.has(k.midi);
+        const rb = getRainbowPitch(k.midi);
+
+        if (active) {
+          ctx.fillStyle = useRainbow ? rb.top : k.midi >= 60 ? colors.rightTop : colors.leftTop;
+        } else if (waiting) {
+          ctx.fillStyle = waitPulseBlack;
+        } else {
+          ctx.fillStyle = blackKeyGrad;
+        }
+
+        drawRoundedRect(ctx, k.x, strikeY, k.width, blackH, 4);
+        ctx.fill();
+        if (useRainbow && !active) {
+          ctx.fillStyle = rb.fill;
+          ctx.fillRect(k.x + 2, strikeY + blackH - 6, Math.max(2, k.width - 4), 4);
+        }
+        ctx.stroke();
+      }
+
+      // Subtle 3-2-1 lead-in countdown before beat 1 arrives
+      if (
+        curSong &&
+        playing &&
+        curMode !== 'freeplay' &&
+        curMode !== 'listen' &&
+        currentTimeRef.current < 0 &&
+        currentTimeRef.current > -LEAD_IN_SECONDS
+      ) {
+        const remaining = -currentTimeRef.current; // 2.0 .. 0
+        const stepDur = LEAD_IN_SECONDS / 3;
+        const num = Math.min(3, Math.max(1, Math.ceil(remaining / stepDur)));
+        const stepFrac = (remaining % stepDur) / stepDur; // 1 -> 0 within each count
+        const scale = 0.85 + 0.35 * stepFrac;
+        const alpha = Math.min(1, stepFrac * 2.2);
+
+        ctx.save();
+        ctx.translate(cssW / 2, strikeY * 0.42);
+        ctx.transform(1, 0, -0.18, 1, 0, 0); // Persona italic slant
+        ctx.scale(scale, scale);
+        ctx.globalAlpha = alpha * 0.92;
+        ctx.font = 'italic 900 84px "Barlow Condensed", Impact, sans-serif';
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        // Hard graphic offset shadow
+        ctx.fillStyle = '#09090d';
+        ctx.fillText(String(num), 6, 6);
+        ctx.fillStyle = num === 1 ? '#e60028' : '#ffffff';
+        ctx.fillText(String(num), 0, 0);
+        ctx.restore();
+      }
+
+      // Subtle Waiting banner overlay when paused on a chord in Wait Mode
+      if (isWaitingRef.current) {
+        const midis = Array.from(waitingMidisRef.current).sort((a, b) => a - b);
+        const names = midis.map((m) => midiToName(m)).join(' + ');
+        ctx.save();
+        const badgeText = `Play ${names}`;
+        ctx.font = '700 14px system-ui, sans-serif';
+        const tw = ctx.measureText(badgeText).width + 28;
+        const bx = cssW / 2 - tw / 2;
+        const by = strikeY - 46;
+        ctx.fillStyle = 'rgba(15, 23, 42, 0.86)';
+        drawRoundedRect(ctx, bx, by, tw, 32, 16);
+        ctx.fill();
+        ctx.strokeStyle = colors.waitGlow;
+        ctx.lineWidth = 1.5;
+        ctx.stroke();
+        ctx.fillStyle = '#fef3c7';
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillText(badgeText, cssW / 2, by + 16);
+        ctx.restore();
+      }
+
+      ctx.restore();
+      rafId = requestAnimationFrame(tick);
+    };
+
+    rafId = requestAnimationFrame(tick);
+    return () => cancelAnimationFrame(rafId);
+  }, []);
+
+  // Multi-touch / mouse interaction directly on the bottom piano keyboard
+  const hitTestKey = (clientX: number, clientY: number): number | null => {
+    const canvas = canvasRef.current;
+    if (!canvas) return null;
+    const rect = canvas.getBoundingClientRect();
+    const x = clientX - rect.left;
+    const y = clientY - rect.top;
+    const strikeY = keyboardTopYRef.current;
+    if (y < strikeY) return null;
+
+    const pianoH = rect.height - strikeY;
+    const blackH = pianoH * 0.61;
+
+    // Check black keys first since they sit on top of white keys
+    if (y <= strikeY + blackH) {
+      for (const k of keyLayoutRef.current) {
+        if (k.isBlack && x >= k.x && x <= k.x + k.width) {
+          return k.midi;
+        }
+      }
+    }
+    for (const k of keyLayoutRef.current) {
+      if (!k.isBlack && x >= k.x && x <= k.x + k.width) {
+        return k.midi;
+      }
+    }
+    return null;
+  };
+
+  const handlePointerDown = (e: React.PointerEvent<HTMLCanvasElement>) => {
+    audioSynth.unlock();
+    const midi = hitTestKey(e.clientX, e.clientY);
+    if (midi === null) return;
+    e.currentTarget.setPointerCapture(e.pointerId);
+    pointerNotesRef.current.set(e.pointerId, midi);
+    midiInput.triggerVirtualNoteOn(midi, 0.82);
+  };
+
+  const handlePointerMove = (e: React.PointerEvent<HTMLCanvasElement>) => {
+    if (!pointerNotesRef.current.has(e.pointerId)) return;
+    const prevMidi = pointerNotesRef.current.get(e.pointerId)!;
+    const nextMidi = hitTestKey(e.clientX, e.clientY);
+    if (nextMidi !== prevMidi) {
+      midiInput.triggerVirtualNoteOff(prevMidi);
+      if (nextMidi !== null) {
+        pointerNotesRef.current.set(e.pointerId, nextMidi);
+        midiInput.triggerVirtualNoteOn(nextMidi, 0.8);
+      } else {
+        pointerNotesRef.current.delete(e.pointerId);
+      }
+    }
+  };
+
+  const handlePointerUp = (e: React.PointerEvent<HTMLCanvasElement>) => {
+    const midi = pointerNotesRef.current.get(e.pointerId);
+    if (midi !== undefined) {
+      pointerNotesRef.current.delete(e.pointerId);
+      midiInput.triggerVirtualNoteOff(midi);
+    }
+  };
+
+  return (
+    <div ref={containerRef} className="highway-container">
+      <canvas
+        ref={canvasRef}
+        className="highway-canvas"
+        onPointerDown={handlePointerDown}
+        onPointerMove={handlePointerMove}
+        onPointerUp={handlePointerUp}
+        onPointerCancel={handlePointerUp}
+      />
+    </div>
+  );
+});
