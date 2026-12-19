@@ -1,4 +1,5 @@
 import type { InstrumentId, SongData } from '../types';
+import { getPackMeta } from './wishlistPacks';
 
 export type InstrumentGroup = 'keys' | 'band' | 'voices' | 'silly';
 
@@ -195,75 +196,11 @@ export const INSTRUMENTS: Record<InstrumentId, InstrumentDef> = {
 export const INSTRUMENT_LIST: InstrumentDef[] = Object.values(INSTRUMENTS);
 
 /**
- * Picks a fitting default instrument for any song when set to "Auto".
- * Keeps Grand Piano as the reliable default, while giving iconic thematic
- * picks (Organ for Phantom/Halloween, Music Box for Lullabies, 8-Bit for Mario, etc.).
+ * Default instrument when set to "Auto": Grand Piano across the board (no fragile hardcoded
+ * song-title guessing). Players can override any song with the track settings gear or pick
+ * a personal sound in the Sound menu.
  */
-export function suggestAutoInstrument(song: Pick<SongData, 'title' | 'pack'>): InstrumentId {
-  const title = (song.title || '').toLowerCase();
-  const pack = (song.pack || '').toLowerCase();
-
-  // Pipe Organ picks
-  if (
-    title.includes('phantom') ||
-    title.includes('halloween') ||
-    title.includes("jack's lament") ||
-    title.includes('sandy claws') ||
-    title.includes('ganondorf')
-  ) {
-    return 'organ';
-  }
-
-  // Music Box / Celesta picks
-  if (
-    title.includes('lullaby') ||
-    title.includes('fairy fountain') ||
-    title.includes('aerith') ||
-    title.includes('silent night') ||
-    title.includes('married life') ||
-    title.includes("sally's song") ||
-    title.includes('minuet of forest') ||
-    title.includes('song of time')
-  ) {
-    return 'musicbox';
-  }
-
-  // Harpsichord picks
-  if (title.includes('minuet in g') || title.includes('bach')) {
-    return 'harpsichord';
-  }
-
-  // 8-Bit / Synth picks
-  if (
-    pack.includes('super mario') ||
-    title.includes('chrono trigger') ||
-    title.includes("frog's theme") ||
-    title.includes('lost woods')
-  ) {
-    return 'chiptune';
-  }
-
-  // Strings picks
-  if (
-    title.includes('one-winged') ||
-    title.includes('one winged') ||
-    title.includes('corridors of time') ||
-    title.includes('to far away times') ||
-    title.includes('wind can be still')
-  ) {
-    return 'strings';
-  }
-
-  // Electric Piano picks
-  if (
-    pack === 'abba' ||
-    pack === 'stardew valley' ||
-    title.includes('friend in me') ||
-    title.includes("didn't have you")
-  ) {
-    return 'epiano';
-  }
-
+export function suggestAutoInstrument(_song: Pick<SongData, 'title' | 'pack'>): InstrumentId {
   return 'piano';
 }
 
@@ -281,5 +218,10 @@ export function resolveSongInstrument(
   song: Pick<SongData, 'id' | 'title' | 'pack' | 'preferredInstrument'>,
   overrides: Record<string, InstrumentId>
 ): InstrumentId {
-  return overrides[song.id] ?? song.preferredInstrument ?? suggestAutoInstrument(song);
+  return (
+    overrides[song.id] ??
+    song.preferredInstrument ??
+    getPackMeta(song.pack || '').instrument ??
+    suggestAutoInstrument(song)
+  );
 }

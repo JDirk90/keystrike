@@ -21,14 +21,13 @@ import { buildDifficultyNotes, PLAY_DIFFICULTY_INFO } from '../engine/difficulty
 import { applyHandReach, REACH_LIMITS } from '../engine/handReach';
 import {
   PEDAL_SETTINGS,
-  QUICK_CHANGE_SEC,
   cleanPedal,
-  pedalChanges,
   pedalDownAt,
   pedalRoles,
 } from '../engine/pedal';
 import { midiInput } from '../engine/midiInput';
 import { audioSynth } from '../engine/audioSynth';
+import { computeBeatGrid } from '../engine/beatGrid';
 
 interface Particle {
   x: number;
@@ -137,13 +136,11 @@ function getRainbowPitch(midi: number) {
 /** Colour notes by which note they are (true) or by which hand plays them (false). */
 export function shouldUseRainbow(
   colorMode: AppSettings['noteColorMode'],
-  playDifficulty: PlayDifficulty,
-  gameMode: GameMode
+  _playDifficulty: PlayDifficulty,
+  _gameMode: GameMode
 ): boolean {
-  if (colorMode === 'rainbow') return true;
-  if (colorMode === 'hands') return false;
-  // Auto: Rainbow on Easy (single-hand melody), fixed Two-Hand colors on Medium/Hard/Expert
-  return gameMode !== 'freeplay' && playDifficulty === 'easy';
+  // Hand colors (Blue = Right, Red = Left) on every level by default; Rainbow stays available as an option
+  return colorMode === 'rainbow';
 }
 
 function getThemeColors(theme: AppSettings['theme']) {
@@ -151,8 +148,10 @@ function getThemeColors(theme: AppSettings['theme']) {
     return {
       bgTop: '#f4f1ea',
       bgBottom: '#e5dfd2',
-      blackLane: 'rgba(14, 14, 20, 0.055)',
-      octaveLine: 'rgba(14, 14, 20, 0.18)',
+      blackLane: 'rgba(14, 14, 20, 0.12)',
+      octaveLine: 'rgba(14, 14, 20, 0.28)',
+      groupLine: 'rgba(14, 14, 20, 0.14)',
+      whiteLaneLine: 'rgba(14, 14, 20, 0.06)',
       beatLine: 'rgba(14, 14, 20, 0.08)',
       strikeLine: '#d90429',
       strikeGlow: 'rgba(217, 4, 41, 0.4)',
@@ -178,10 +177,12 @@ function getThemeColors(theme: AppSettings['theme']) {
     };
   }
   return {
-    bgTop: '#07070c',
-    bgBottom: '#12121c',
-    blackLane: 'rgba(0, 0, 0, 0.38)',
-    octaveLine: 'rgba(255, 255, 255, 0.14)',
+    bgTop: '#161624',
+    bgBottom: '#1c1c2c',
+    blackLane: 'rgba(0, 0, 0, 0.52)',
+    octaveLine: 'rgba(255, 255, 255, 0.24)',
+    groupLine: 'rgba(255, 255, 255, 0.11)',
+    whiteLaneLine: 'rgba(255, 255, 255, 0.045)',
     beatLine: 'rgba(255, 255, 255, 0.06)',
     strikeLine: '#e60028',
     strikeGlow: 'rgba(230, 0, 40, 0.85)',
@@ -276,22 +277,30 @@ export const PianoHighway: React.FC<PianoHighwayProps> = React.memo(({
   const pedalSplit = React.useMemo(() => pedalRoles(fullPedal, playDifficulty), [fullPedal, playDifficulty]);
   const levelPedal = pedalSplit.player;
   const autoPedalSpans = pedalSplit.auto;
-  const levelPedalChanges = React.useMemo(() => pedalChanges(levelPedal), [levelPedal]);
 
   // The notes this run uses: the difficulty level's pick, then the hand reach rules (impossible
   // holds/chords fixed for everyone; Little Hands players get a 5th limit). Saved songs never change.
   const activeNotes = React.useMemo(
     () =>
       song
-        ? applyHandReach(buildDifficultyNotes(song.notes, playDifficulty), littleHands, fullPedal)
+        ? applyHandReach(
+            buildDifficultyNotes(song.notes, playDifficulty, song.intensityTier ?? 5),
+            littleHands,
+            fullPedal
+          )
         : [],
     [song, playDifficulty, littleHands, fullPedal]
   );
+
+  // Real time signature & verified beat grid (automatically finds steady tempo on placeholder-120
+  // songs and hides misleading horizontal lines on free rubato piano covers).
+  const beatGrid = React.useMemo(() => (song ? computeBeatGrid(song) : null), [song]);
 
   // Mutable simulation refs for zero-jank 60/120fps loop
   const propsRef = useRef({
     song,
     activeNotes,
+    beatGrid,
     mode,
     handMode,
     playDifficulty,
@@ -303,7 +312,6 @@ export const PianoHighway: React.FC<PianoHighwayProps> = React.memo(({
     levelPedal,
     fullPedal,
     autoPedalSpans,
-    levelPedalChanges,
     settings,
     onTimeUpdate,
     onStatsUpdate,
@@ -313,6 +321,7 @@ export const PianoHighway: React.FC<PianoHighwayProps> = React.memo(({
   propsRef.current = {
     song,
     activeNotes,
+    beatGrid,
     mode,
     handMode,
     playDifficulty,
@@ -324,7 +333,6 @@ export const PianoHighway: React.FC<PianoHighwayProps> = React.memo(({
     levelPedal,
     fullPedal,
     autoPedalSpans,
-    levelPedalChanges,
     settings,
     onTimeUpdate,
     onStatsUpdate,
@@ -339,6 +347,8 @@ export const PianoHighway: React.FC<PianoHighwayProps> = React.memo(({
   const waitingMidisRef = useRef<Set<number>>(new Set());
   const isWaitingRef = useRef<boolean>(false);
   const completedRef = useRef<boolean>(false);
+  // Reactive backing (Guitar Hero-style): stays on while hitting notes, mutes after a miss until next hit
+  const backingActiveRef = useRef<boolean>(true);
   const sustainRef = useRef<boolean>(false);
   const lastBeatIndexRef = useRef<number>(-999);
   const lastCountRef = useRef<number>(0); // which 3-2-1 count-in click last played
@@ -417,6 +427,7 @@ export const PianoHighway: React.FC<PianoHighwayProps> = React.memo(({
     const hm = propsRef.current.handMode;
     currentTimeRef.current = startTime;
     completedRef.current = false;
+    backingActiveRef.current = true;
     isWaitingRef.current = false;
     waitingMidisRef.current.clear();
     waitHitIdsRef.current.clear();
@@ -477,6 +488,7 @@ export const PianoHighway: React.FC<PianoHighwayProps> = React.memo(({
 
   // Reset when song, mode, handMode, playDifficulty, practice section, or restart button changes
   useEffect(() => {
+    setAutoPedal(false);
     audioSynth.stopAll();
     midiInput.stopAllOutputNotes();
     resetSongState(
@@ -504,12 +516,14 @@ export const PianoHighway: React.FC<PianoHighwayProps> = React.memo(({
   // Handle manual seek bar scrubbing
   useEffect(() => {
     if (!seekTrigger) return;
+    setAutoPedal(false);
     audioSynth.stopAll();
     midiInput.stopAllOutputNotes();
     const curSong = propsRef.current.song;
     const notes = propsRef.current.activeNotes;
     currentTimeRef.current = seekTrigger.time;
     completedRef.current = false;
+    backingActiveRef.current = true;
     isWaitingRef.current = false;
     waitingMidisRef.current.clear();
     waitHitIdsRef.current.clear();
@@ -608,7 +622,9 @@ export const PianoHighway: React.FC<PianoHighwayProps> = React.memo(({
       st.miss += 1;
       st.combo = 0;
       st.multiplier = 1;
+      backingActiveRef.current = false;
     } else {
+      backingActiveRef.current = true;
       st.hitNotes += 1;
       st.combo += 1;
       if (st.combo > st.maxCombo) st.maxCombo = st.combo;
@@ -1036,13 +1052,15 @@ export const PianoHighway: React.FC<PianoHighwayProps> = React.memo(({
             setAutoPedal(PEDAL_SETTINGS.autoPedal && pedalDownAt(spans, currentTimeRef.current));
           }
 
-          // Metronome click
-          if (curSettings.metronome && curSong.bpm > 0 && currentTimeRef.current >= -1.5) {
-            const beatSec = 60 / curSong.bpm;
-            const beatIdx = Math.floor(currentTimeRef.current / beatSec);
+          // Metronome click (aligned to the verified beat grid & real time signature)
+          const curGrid = propsRef.current.beatGrid;
+          if (curSettings.metronome && curGrid && curGrid.showLines && curGrid.bpm > 0 && currentTimeRef.current >= -1.5) {
+            const beatSec = 60 / curGrid.bpm;
+            const beatIdx = Math.floor((currentTimeRef.current - curGrid.phase) / beatSec);
             if (beatIdx !== lastBeatIndexRef.current) {
               lastBeatIndexRef.current = beatIdx;
-              audioSynth.playMetronomeClick(((beatIdx % 4) + 4) % 4 === 0);
+              const bpmBar = curGrid.beatsPerMeasure;
+              audioSynth.playMetronomeClick(((beatIdx % bpmBar) + bpmBar) % bpmBar === 0);
             }
           }
 
@@ -1084,8 +1102,11 @@ export const PianoHighway: React.FC<PianoHighwayProps> = React.memo(({
             }
           }
 
-          // Backing automatic playback (for muted hand OR notes simplified out in Easy/Medium/Hard)
-          if (curSettings.backingHandAudio) {
+          // Backing automatic playback (in Listen, ALWAYS play the full song at natural balance so
+          // trimmed wide chords and simplified notes sound natural; while playing, respect Fill In Extra Notes)
+          if (curMode === 'listen' || curSettings.backingHandAudio) {
+            const backingPianoVel = curMode === 'listen' ? 0.88 : 0.62;
+            const backingTabletVel = curMode === 'listen' ? 0.84 : 0.55;
             for (let i = scanIdx; i < notes.length; i++) {
               const n = notes[i];
               if (n.time > currentTimeRef.current + 0.02) break;
@@ -1094,11 +1115,13 @@ export const PianoHighway: React.FC<PianoHighwayProps> = React.memo(({
               if (!st || st.backingPlayed) continue;
               if (n.time >= prevTime - 0.16 && n.time <= currentTimeRef.current) {
                 st.backingPlayed = true;
+                // In Play mode, extra fill-in notes drop out after a miss and return on the next hit
+                if (curMode !== 'listen' && !backingActiveRef.current) continue;
                 const durSec = Math.max(0.09, (n.soundDuration ?? n.duration) / curTempo); // full ringing length
                 if (usePianoSpeakers) {
-                  midiInput.playOutputNote(n.midi, n.velocity * 0.62, durSec, rolandCh);
+                  midiInput.playOutputNote(n.midi, n.velocity * backingPianoVel, durSec, rolandCh);
                 } else {
-                  audioSynth.noteOn(n.midi, n.velocity * 0.55, 'backing', durSec);
+                  audioSynth.noteOn(n.midi, n.velocity * backingTabletVel, 'backing', durSec);
                 }
               }
             }
@@ -1230,36 +1253,67 @@ export const PianoHighway: React.FC<PianoHighwayProps> = React.memo(({
       ctx.fillStyle = bgGrad;
       ctx.fillRect(0, 0, cssW, strikeY);
 
-      // Subtle vertical lanes aligned with black keys & C-octave boundaries
+      // Vertical key lanes from top to bottom so the 2-and-3 black key pattern and C/F landmarks
+      // are instantly readable even when notes first appear at the top of the screen.
       for (const k of layout) {
         if (k.isBlack) {
           ctx.fillStyle = colors.blackLane;
           ctx.fillRect(k.x, 0, k.width, strikeY);
-        } else if (((k.midi % 12) + 12) % 12 === 0) {
-          ctx.strokeStyle = colors.octaveLine;
-          ctx.lineWidth = k.midi === 60 ? 1.5 : 1;
+        } else {
+          const pc = ((k.midi % 12) + 12) % 12;
+          if (pc === 0) {
+            const isMiddleC = k.midi === 60;
+            ctx.strokeStyle = isMiddleC ? colors.middleC : colors.octaveLine;
+            ctx.lineWidth = isMiddleC ? 1.75 : 1.25;
+          } else if (pc === 5) {
+            // F boundary (separates the 2-black-key and 3-black-key groups)
+            ctx.strokeStyle = colors.groupLine;
+            ctx.lineWidth = 1;
+          } else {
+            ctx.strokeStyle = colors.whiteLaneLine;
+            ctx.lineWidth = 0.75;
+          }
           ctx.beginPath();
           ctx.moveTo(k.x, 0);
           ctx.lineTo(k.x, strikeY);
           ctx.stroke();
+
+          if (pc === 0) {
+            const isMiddleC = k.midi === 60;
+            ctx.save();
+            ctx.font = isMiddleC ? '700 10px system-ui, sans-serif' : '600 9.5px system-ui, sans-serif';
+            ctx.textAlign = 'left';
+            ctx.textBaseline = 'top';
+            ctx.fillStyle = isMiddleC
+              ? curSettings.theme === 'studio'
+                ? 'rgba(217, 4, 41, 0.72)'
+                : 'rgba(255, 92, 117, 0.82)'
+              : curSettings.theme === 'studio'
+                ? 'rgba(14, 14, 20, 0.36)'
+                : 'rgba(255, 255, 255, 0.32)';
+            ctx.fillText(midiToName(k.midi), k.x + 4, 6);
+            ctx.restore();
+          }
         }
       }
 
-      // Scrolling horizontal beat / measure lines
+      // Scrolling horizontal beat / measure lines (only when a real steady beat fits the song)
       const lookahead = curSettings.lookaheadSeconds;
       const pxPerSec = strikeY / lookahead;
-      if (curSong && curMode !== 'freeplay' && curSong.bpm > 0) {
-        const beatSec = 60 / curSong.bpm;
+      const curGrid = propsRef.current.beatGrid;
+      if (curSong && curMode !== 'freeplay' && curGrid && curGrid.showLines && curGrid.bpm > 0) {
+        const beatSec = 60 / curGrid.bpm;
+        const bpmBar = curGrid.beatsPerMeasure;
         const tStart = currentTimeRef.current;
         const tEnd = tStart + lookahead;
-        const firstBeat = Math.max(0, Math.floor(tStart / beatSec));
-        const lastBeat = Math.ceil(tEnd / beatSec);
+        const firstBeat = Math.max(0, Math.floor((tStart - curGrid.phase) / beatSec));
+        const lastBeat = Math.ceil((tEnd - curGrid.phase) / beatSec);
 
         for (let b = firstBeat; b <= lastBeat; b++) {
-          const bt = b * beatSec;
+          const bt = curGrid.phase + b * beatSec;
           const y = strikeY - (bt - tStart) * pxPerSec;
           if (y < 0 || y > strikeY) continue;
-          const isMeasure = b % 4 === 0;
+          const isMeasure = ((b % bpmBar) + bpmBar) % bpmBar === 0;
           ctx.strokeStyle = isMeasure ? colors.octaveLine : colors.beatLine;
           ctx.lineWidth = isMeasure ? 1.25 : 0.75;
           ctx.beginPath();
@@ -1267,7 +1321,6 @@ export const PianoHighway: React.FC<PianoHighwayProps> = React.memo(({
           ctx.lineTo(cssW, y);
           ctx.stroke();
         }
-
       }
 
       // ---- 3. DRAW FALLING NOTE BARS (OR FREE PLAY RIBBONS) ----
@@ -1309,33 +1362,24 @@ export const PianoHighway: React.FC<PianoHighwayProps> = React.memo(({
         ctx.rect(0, 0, cssW, strikeY);
         ctx.clip();
 
-        // PEDAL (the player's share: long presses on Hard, everything on Expert): a yellow band while
-        // the pedal is down, a line where to press after a real lift, and a bright line at each tap
-        // (quick lift and press again), like the kick-drum line in drum games. Behind the notes; shown
-        // in Listen too. (v20: band twice as strong as v17; Jaden kept the v17 lines.)
+        // PEDAL (the player's share: long presses on Hard, everything on Expert):
+        // One simple rule (v21): solid yellow line at the start (bottom edge) of every yellow band =
+        // PRESS; yellow tint = HOLD; dark gap = LIFT. Quick taps naturally show a brief dark lift
+        // gap (0.1 s from cleanPedal realLifts) followed immediately by the bright yellow press line.
         {
           const spans = propsRef.current.levelPedal;
           if (PEDAL_SETTINGS.showPedal && spans.length) {
             const light = curSettings.theme === 'studio';
             ctx.save();
             ctx.fillStyle = light ? '#b45309' : '#fbbf24';
-            spans.forEach(([a, b], i) => {
-              if (b < tNow - 0.5 || a > tVisibleEnd) return;
+            for (const [a, b] of spans) {
+              if (b < tNow - 0.5 || a > tVisibleEnd) continue;
               const yPress = strikeY - (a - tNow) * pxPerSec;
               const yLift = strikeY - (b - tNow) * pxPerSec;
-              ctx.globalAlpha = light ? 0.2 : 0.16; // the band: pedal down
+              ctx.globalAlpha = light ? 0.2 : 0.16; // yellow tint: hold pedal down
               ctx.fillRect(0, yLift, cssW, yPress - yLift);
-              const afterTap = i > 0 && a - spans[i - 1][1] <= QUICK_CHANGE_SEC;
-              if (!afterTap) {
-                ctx.globalAlpha = 0.6; // press, after a real lift
-                ctx.fillRect(0, yPress - 1, cssW, 2);
-              }
-            });
-            ctx.globalAlpha = 0.95; // bright line at each tap
-            for (const t of propsRef.current.levelPedalChanges) {
-              if (t < tNow - 0.5 || t > tVisibleEnd) continue;
-              const y = strikeY - (t - tNow) * pxPerSec;
-              ctx.fillRect(0, y - 1.5, cssW, 3);
+              ctx.globalAlpha = 0.9; // solid yellow line: press pedal down
+              ctx.fillRect(0, yPress - 1.5, cssW, 3);
             }
             ctx.restore();
           }
@@ -1413,7 +1457,7 @@ export const PianoHighway: React.FC<PianoHighwayProps> = React.memo(({
             ctx.lineWidth = strokeWidth;
             ctx.stroke();
 
-            // Optional note label inside bar
+            // Optional note label inside bar (+ textbook finger badge on Practice warmups only)
             if (curSettings.showNoteLabels && w >= 16 && barH >= 20 && target) {
               ctx.fillStyle = useDarkLabel ? '#0e0e14' : '#ffffff';
               ctx.font = `700 ${Math.min(12, Math.floor(w * 0.52))}px system-ui, sans-serif`;
@@ -1422,6 +1466,18 @@ export const PianoHighway: React.FC<PianoHighwayProps> = React.memo(({
               const labelY = Math.min(bottomY - 4, strikeY - 4);
               if (labelY - topY >= 14) {
                 ctx.fillText(midiToShortName(n.midi), x + w / 2, labelY);
+              }
+              if (n.finger && labelY - topY >= 32) {
+                const badgeR = Math.min(9, Math.max(6.5, w * 0.3));
+                const badgeY = Math.max(topY + badgeR + 6, labelY - 18 - badgeR);
+                ctx.fillStyle = 'rgba(0, 0, 0, 0.38)';
+                ctx.beginPath();
+                ctx.arc(x + w / 2, badgeY, badgeR, 0, Math.PI * 2);
+                ctx.fill();
+                ctx.fillStyle = '#ffffff';
+                ctx.font = `800 ${Math.round(badgeR * 1.25)}px system-ui, sans-serif`;
+                ctx.textBaseline = 'middle';
+                ctx.fillText(String(n.finger), x + w / 2, badgeY + 0.5);
               }
             }
           }
@@ -1554,8 +1610,14 @@ export const PianoHighway: React.FC<PianoHighwayProps> = React.memo(({
           ctx.fill();
         }
         if (((k.midi % 12) + 12) % 12 === 0 && k.width >= 14) {
-          ctx.fillStyle = active ? '#ffffff' : k.midi === 60 ? (useRainbow ? rb.fill : colors.middleC) : colors.keyText;
-          ctx.font = k.midi === 60 ? '700 11px system-ui, sans-serif' : '600 10px system-ui, sans-serif';
+          ctx.fillStyle = active
+            ? '#ffffff'
+            : k.midi === 60
+              ? useRainbow
+                ? rb.fill
+                : colors.middleC
+              : '#181824';
+          ctx.font = k.midi === 60 ? '800 11.5px system-ui, sans-serif' : '700 11px system-ui, sans-serif';
           ctx.fillText(midiToName(k.midi), k.centerX, strikeY + pianoH - labelBottomOffset);
         } else if (curSettings.showNoteLabels && k.width >= 24) {
           ctx.fillStyle = active ? (useRainbow && rb.darkText ? '#0e0e14' : '#ffffff') : colors.keyText;
@@ -1693,29 +1755,6 @@ export const PianoHighway: React.FC<PianoHighwayProps> = React.memo(({
         ctx.fillText(String(num), 6, 6);
         ctx.fillStyle = num === 1 ? '#e60028' : '#ffffff';
         ctx.fillText(String(num), 0, 0);
-        ctx.restore();
-      }
-
-      // Subtle Waiting banner overlay when paused on a chord in Wait Mode
-      if (isWaitingRef.current) {
-        const midis = Array.from(waitingMidisRef.current).sort((a, b) => a - b);
-        const names = midis.map((m) => midiToName(m)).join(' + ');
-        ctx.save();
-        const badgeText = `Play ${names}`;
-        ctx.font = '700 14px system-ui, sans-serif';
-        const tw = ctx.measureText(badgeText).width + 28;
-        const bx = cssW / 2 - tw / 2;
-        const by = strikeY - 46;
-        ctx.fillStyle = 'rgba(15, 23, 42, 0.86)';
-        drawRoundedRect(ctx, bx, by, tw, 32, 16);
-        ctx.fill();
-        ctx.strokeStyle = colors.waitGlow;
-        ctx.lineWidth = 1.5;
-        ctx.stroke();
-        ctx.fillStyle = '#fef3c7';
-        ctx.textAlign = 'center';
-        ctx.textBaseline = 'middle';
-        ctx.fillText(badgeText, cssW / 2, by + 16);
         ctx.restore();
       }
 

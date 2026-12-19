@@ -65,29 +65,25 @@ export function computeKeyboardRange(
     if (n.midi > hi) hi = n.midi;
   }
 
-  // Step down 1 white key on the left and up 1 white key on the right
-  if (isBlackKey(lo) && lo > FULL_PIANO_MIN) lo -= 1;
-  if (lo > FULL_PIANO_MIN) {
-    lo -= 1;
-    if (isBlackKey(lo) && lo > FULL_PIANO_MIN) lo -= 1;
-  }
+  // Snap edges down/up to the nearest C so every song stays anchored to the piano's C landmarks.
+  // Keep a tiny bit of room when the song's lowest/highest note sits directly on a C.
+  const isC = (m: number) => ((m % 12) + 12) % 12 === 0;
+  if (isC(lo) && lo > FULL_PIANO_MIN) lo -= 1;
+  while (lo > FULL_PIANO_MIN && !isC(lo)) lo -= 1;
 
-  if (isBlackKey(hi) && hi < FULL_PIANO_MAX) hi += 1;
-  if (hi < FULL_PIANO_MAX) {
-    hi += 1;
-    if (isBlackKey(hi) && hi < FULL_PIANO_MAX) hi += 1;
-  }
+  if (isC(hi) && hi < FULL_PIANO_MAX) hi += 1;
+  while (hi < FULL_PIANO_MAX && !isC(hi)) hi += 1;
 
-  // Keep tiny 5-note kids melodies at least ~1.5 octaves (20 semitones) so keys look proportional
-  while (hi - lo < 20) {
-    if (lo > FULL_PIANO_MIN) lo = Math.max(FULL_PIANO_MIN, lo - 1);
-    if (hi < FULL_PIANO_MAX && hi - lo < 20) hi = Math.min(FULL_PIANO_MAX, hi + 1);
-    if (lo === FULL_PIANO_MIN && hi === FULL_PIANO_MAX) break;
+  // Keep tiny 5-note kids melodies at least 2 octaves (24 semitones) so keys look proportional
+  while (hi - lo < 24) {
+    if (lo >= FULL_PIANO_MIN + 12) lo -= 12;
+    else if (hi <= FULL_PIANO_MAX - 12) hi += 12;
+    else {
+      lo = FULL_PIANO_MIN;
+      hi = FULL_PIANO_MAX;
+      break;
+    }
   }
-
-  // Snap edges strictly to white keys so the keyboard never ends on a floating black key
-  if (isBlackKey(lo) && lo > FULL_PIANO_MIN) lo -= 1;
-  if (isBlackKey(hi) && hi < FULL_PIANO_MAX) hi += 1;
 
   return { minMidi: lo, maxMidi: hi };
 }
@@ -148,4 +144,16 @@ export function formatDuration(seconds: number): string {
   const mins = Math.floor(s / 60);
   const secs = s % 60;
   return `${mins}:${secs.toString().padStart(2, '0')}`;
+}
+
+/** Collapse duplicate words in USB/BLE MIDI device names (e.g. "Roland Roland" -> "Roland"). */
+export function cleanMidiDeviceName(raw: string): string {
+  const words = raw.trim().split(/\s+/).filter(Boolean);
+  const out: string[] = [];
+  for (const w of words) {
+    if (out.length === 0 || out[out.length - 1].toLowerCase() !== w.toLowerCase()) {
+      out.push(w);
+    }
+  }
+  return out.join(' ') || 'Piano';
 }

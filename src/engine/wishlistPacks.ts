@@ -1,10 +1,11 @@
-import type { SongData } from '../types';
+import type { InstrumentId, SongData } from '../types';
 
 export interface ThemePackMeta {
   name: string;
   icon: string;
   color: string;
   defaultArtist?: string;
+  instrument?: InstrumentId;
   keywords: string[];
 }
 
@@ -153,6 +154,35 @@ export interface PackSettings {
   icon?: string;
   color?: string;
   artist?: string;
+  instrument?: InstrumentId;
+}
+
+const VALID_INSTRUMENT_IDS = new Set<InstrumentId>([
+  'piano', 'epiano', 'musicbox', 'harpsichord', 'organ', 'strings', 'chiptune',
+  'trumpet', 'tuba', 'accordion', 'banjo', 'xylophone', 'kalimba', 'steeldrums', 'ocarina',
+  'choir', 'humming', 'scat', 'dog', 'bird', 'laughing', 'bottle', 'orchhit',
+]);
+
+const INSTRUMENT_ALIASES: Record<string, InstrumentId> = {
+  'grand piano': 'piano',
+  'electric piano': 'epiano',
+  'e-piano': 'epiano',
+  'music box': 'musicbox',
+  'pipe organ': 'organ',
+  '8-bit': 'chiptune',
+  '8bit': 'chiptune',
+  synth: 'chiptune',
+  'steel drums': 'steeldrums',
+  flute: 'ocarina',
+  'jazz scat': 'scat',
+  woof: 'dog',
+  'orchestra hit': 'orchhit',
+};
+
+function parseInstrumentValue(raw: string): InstrumentId | undefined {
+  const norm = raw.trim().toLowerCase();
+  if (VALID_INSTRUMENT_IDS.has(norm as InstrumentId)) return norm as InstrumentId;
+  return INSTRUMENT_ALIASES[norm];
 }
 
 /** Settings read from pack.txt files, by lower-case pack name. Set by the app at start-up and after imports. */
@@ -189,6 +219,7 @@ export function getPackMeta(packName: string): ThemePackMeta {
     icon: custom.icon || base.icon,
     color: custom.color || base.color,
     defaultArtist: custom.artist || base.defaultArtist,
+    instrument: custom.instrument ?? base.instrument,
   };
 }
 
@@ -229,6 +260,9 @@ export function parsePackTxt(text: string): PackSettings {
         out.color = value.toLowerCase();
     } else if (key === 'artist') {
       out.artist = value.slice(0, 80);
+    } else if (key === 'instrument' || key === 'sound') {
+      const parsed = parseInstrumentValue(value);
+      if (parsed) out.instrument = parsed;
     }
   }
   return out;

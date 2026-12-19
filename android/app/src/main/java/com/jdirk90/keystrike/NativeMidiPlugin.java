@@ -155,6 +155,7 @@ public class NativeMidiPlugin extends Plugin {
     private MidiInputPort bleStdInput; // app -> piano
     private MidiOutputPort bleStdOutput; // piano -> app
     private volatile boolean bleStdLive = false;
+    private volatile boolean bleDirectFallback = false;
     private long bleStdConnectedAt = 0;
 
     private void addBleTrace(String step) {
@@ -348,9 +349,9 @@ public class NativeMidiPlugin extends Plugin {
             }
         } catch (Exception ignored) {}
 
-        // Fast-path: if the Roland BLE MIDI piano is already paired in Android Settings,
-        // return it immediately without starting a BLE scan (avoids radio contention before connectGatt).
-        if (!found.isEmpty()) {
+        // Fast-path only when direct mode is forced; when trying Android's standard path first,
+        // always run a fresh BLE scan so a leftover system-settings pairing never skips scanning.
+        if (!USE_STANDARD_BLE_FIRST && !found.isEmpty()) {
             resolveFoundDevices(call, found);
             return;
         }
@@ -486,6 +487,7 @@ public class NativeMidiPlugin extends Plugin {
 
         bleUserDisconnected = false;
         bleWaitingForBond = false;
+        bleDirectFallback = false;
         bleDevice = dev;
         bleHandleId = "ble:" + address;
         bleName =
@@ -589,8 +591,23 @@ public class NativeMidiPlugin extends Plugin {
         if (bleUserDisconnected || bleDevice == null) return;
         addBleTrace("std:dropped@" + aliveMs + "ms");
         if (aliveMs < STD_EARLY_DROP_MS) {
-            emitBleStatus("Bluetooth dropped right after connecting. Trying direct mode...");
-            startGattConnect(bleDevice);
+            bleDirectFallback = true;
+            bleConnectAttempt = 1;
+            emitBleStatus("Bluetooth dropped after " + (aliveMs / 1000) + "s. Trying direct mode...");
+            if (pendingBleTimeout != null) {
+                mainHandler.removeCallbacks(pendingBleTimeout);
+            }
+            pendingBleTimeout = () -> failPendingBleCall(
+                "Direct Bluetooth fallback timed out [" + getBleTrace() + "]"
+            );
+            mainHandler.postDelayed(pendingBleTimeout, 15000);
+            // Brief settle so Android's BluetoothMidiService finishes closing its GATT client first
+            final BluetoothDevice target = bleDevice;
+            mainHandler.postDelayed(() -> {
+                if (!bleUserDisconnected && bleDirectFallback && bleDevice == target) {
+                    startGattConnect(target);
+                }
+            }, 400);
         } else {
             emitBleStatus("Bluetooth piano disconnected.");
         }
@@ -639,7 +656,8 @@ public class NativeMidiPlugin extends Plugin {
 
                 // If Android dropped transiently with status 133 during initial connect, retry once cleanly
                 if (!wasLive && !bleUserDisconnected
-                    && pendingBleConnectCall != null && bleConnectAttempt < 2 && status == 133) {
+                    && (pendingBleConnectCall != null || bleDirectFallback)
+                    && bleConnectAttempt < 2 && status == 133) {
                     bleConnectAttempt++;
                     mainHandler.postDelayed(() -> {
                         if (bleDevice != null && !bleUserDisconnected && !bleWaitingForBond) {
@@ -649,7 +667,7 @@ public class NativeMidiPlugin extends Plugin {
                     return;
                 }
 
-                if (pendingBleConnectCall != null) {
+                if (pendingBleConnectCall != null || bleDirectFallback) {
                     failPendingBleCall(
                         "BLE disconnected (status=" + status + ") [" + getBleTrace() + "]"
                     );
@@ -865,6 +883,8 @@ public class NativeMidiPlugin extends Plugin {
                 mainHandler.removeCallbacks(pendingBleTimeout);
                 pendingBleTimeout = null;
             }
+            boolean wasFallback = bleDirectFallback;
+            bleDirectFallback = false;
             PluginCall call = pendingBleConnectCall;
             pendingBleConnectCall = null;
             if (call != null) {
@@ -874,6 +894,8 @@ public class NativeMidiPlugin extends Plugin {
                 res.put("name", bleName);
                 res.put("hasOutput", bleMidiChar != null || bleStdInput != null);
                 call.resolve(res);
+            } else if (wasFallback) {
+                emitBleStatus("Connected via direct Bluetooth (" + bleName + ") [" + getBleTrace() + "]");
             }
         });
     }
@@ -884,12 +906,16 @@ public class NativeMidiPlugin extends Plugin {
                 mainHandler.removeCallbacks(pendingBleTimeout);
                 pendingBleTimeout = null;
             }
+            boolean wasFallback = bleDirectFallback;
+            bleDirectFallback = false;
             PluginCall call = pendingBleConnectCall;
             pendingBleConnectCall = null;
             closeBleGattQuietly();
             emitDevicesChanged();
             if (call != null) {
                 call.reject(reason);
+            } else if (wasFallback) {
+                emitBleStatus(reason);
             }
         });
     }
@@ -899,6 +925,7 @@ public class NativeMidiPlugin extends Plugin {
         closeStandardBleQuietly();
         bleLive = false;
         bleWaitingForBond = false;
+        bleDirectFallback = false;
         bleMidiChar = null;
         if (bleGatt != null) {
             try { bleGatt.disconnect(); } catch (Exception ignored) {}

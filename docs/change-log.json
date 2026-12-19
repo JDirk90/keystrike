@@ -3,6 +3,148 @@
   "intro": "What changed in each version, and why. Newest first. The Word copy is rebuilt from docs/change-log.json with: npm run docs",
   "entries": [
     {
+      "version": "v21",
+      "date": "2026-12-18",
+      "status": "Shipped: KeyStrike.apk rebuilt, deployed to Netlify, and pushed to GitHub.",
+      "sections": [
+        {
+          "heading": "Auto sound defaults cleanly to Grand Piano (plus optional pack.txt instrument line)",
+          "what": [
+            "Removed the hardcoded song-title keyword list in src/engine/instruments.ts. Every song on Auto now defaults cleanly to Grand Piano.",
+            "Added optional instrument: (or sound:) support to pack.txt files (e.g. instrument: chiptune or instrument: music box). Priority order is now: player Sound menu pick -> per-song gear override -> pack.txt instrument -> Grand Piano."
+          ],
+          "why": [
+            "Jaden noticed songs like Frog's Theme were wrongly tagged as 8-Bit / Synth by the old hardcoded guess list, and preferred Grand Piano as the honest default rather than brittle guessing. Optional pack.txt support keeps future whole-pack sounds easy without changing code."
+          ],
+          "notes": [
+            "No pack.txt files currently include an instrument line, so every song defaults to Grand Piano unless overridden."
+          ]
+        },
+        {
+          "heading": "Honest beat grid, real time signatures, and automatic in-game tempo finder",
+          "what": [
+            "Song import (MIDI and MusicXML) now reads each song's real time signature (e.g. 3/4 waltzes, 6/8 songs like Silent Night, 4/4) and whether the file actually wrote a tempo event.",
+            "Added an automatic in-game beat checker (src/engine/beatGrid.ts): it trusts real file BPMs and time signatures, automatically searches 60–160 BPM for missing or placeholder 120 BPM songs (like audio-converted covers), aligns the grid phase to the real notes, and hides misleading horizontal beat lines on free/rubato performances where no rigid grid fits."
+          ],
+          "why": [
+            "Jaden noticed notes looked 'wild and off-kilter' against the horizontal beat lines. Checking the library showed 56 of 139 songs (~40%) had a missing or fake placeholder 120 BPM, and 21 songs weren't in 4/4 time — so the horizontal beat lines were drifting straight across the middle of the notes at the wrong speed."
+          ],
+          "notes": [
+            "Metronome clicks also follow the verified beat grid and real measure length.",
+            "No song files were changed — everything happens automatically inside the game."
+          ]
+        },
+        {
+          "heading": "Two-Hand Independence drill, cleaner Wait mode, and stricter ranked scores",
+          "what": [
+            "Added a Two-Hand Independence warmup drill to Practice (steady slow left-hand bass pulse while the right hand plays a moving 5-finger tune, with textbook 1–5 fingerings).",
+            "Removed the floating 'Play F#3 + A3 + ...' text pill in Wait mode — the glowing keys underneath already show which keys to press without extra clutter.",
+            "Closed two ranked-score loopholes: switching to single-hand (L or R) on Medium/Hard/Expert now marks the run unranked, and Practice warmups no longer save ranked high scores."
+          ],
+          "why": [
+            "Jaden asked for a left-hand independence drill in Practice, spotted the cluttered Wait-mode text pill, and wanted only unmodified full Play runs to count toward Top Scores."
+          ],
+          "notes": [
+            "Easy mode stays ranked with Right Hand only since Easy is already a single-hand chart."
+          ]
+        },
+        {
+          "heading": "Textbook finger numbers on Practice warmups",
+          "what": [
+            "Added classic piano finger numbers (1 = thumb through 5 = pinky) in small round badges on every falling note in all 4 Practice warmups (Middle C Position, C Major Scale, Pop 4 Chords, and Rolling Chords)."
+          ],
+          "why": [
+            "Jaden's musician friend flagged fingering as important for learners. Rather than guessing fingerings on arbitrary songs and risking misleading learners, we put 100% textbook fingerings on the built-in Practice warmups first."
+          ],
+          "notes": [
+            "C Major Scale shows the proper thumb-under/cross-over turns in both hands (RH: 1-2-3-1-2-3-4-5, LH: 5-4-3-2-1-3-2-1)."
+          ]
+        },
+        {
+          "heading": "Hand colors on all levels and readable key lanes from top to bottom",
+          "what": [
+            "Auto note coloring now uses Hand Colors (Blue = Right, Red = Left) on every difficulty level including Easy. Rainbow remains available as an option at all levels.",
+            "The falling-notes highway now has slightly higher background contrast so black-key lanes stay clearly visible from the very top, plus faint white-key lane dividers, a subtle F-key group line (marking the 2-and-3 black key pattern), crisp octave lines on the left edge of every C, tiny faint C-octave tags (C2, C3, C4…) at the top of the highway, and bolder C labels on the keyboard itself."
+          ],
+          "why": [
+            "Jaden noted it was hard to tell where a note was falling until it got close to the keyboard, and preferred hand colors across all levels instead of switching from Rainbow on Easy to Hand Colors on Medium."
+          ],
+          "notes": [
+            "In dark mode, the highway top moved from #07070c to #161624 so black-key lanes (#000000 tint) clearly stand out all the way to the top edge."
+          ]
+        },
+        {
+          "heading": "Cleaner Piano badge, C-locked camera with tinted C lanes, tier-aware Easy & Medium, reactive backing, and Practice warmups",
+          "what": [
+            "The top-right connection badge now shows \"Connected\" when a piano is plugged in instead of repeating the hardware maker name (e.g. \"Roland Roland\"), and the MIDI screen collapses repeated words in device names.",
+            "The keyboard camera now locks both the left and right edges to C so hands stay anchored to familiar C landmarks, and all C lanes on the falling-notes highway are subtly tinted (with Middle C slightly stronger).",
+            "Easy and Medium now scale with each song's tier: Tier 1–2 songs keep their full melody (Easy) and full arrangement (Medium) instead of dropping notes from simple songs like Frère Jacques, while higher-tier songs (8–10) thin out fast runs further to stay playable.",
+            "Guitar Hero–style reactive backing: in Play mode, extra fill-in notes stay full while you are hitting notes, mute if you miss a note, and come right back on your next hit (Listen mode always plays the full song).",
+            "Added a Practice button next to Jam in the top toolbar with 4 warmup drills (Middle C Position, C Major Scale, Pop 4 Chords C–G–Am–F, and Rolling Chords) playable in Wait or Play mode."
+          ],
+          "why": [
+            "Jaden tested v21 connected directly to the piano over USB (solid connection and great sound!) and flagged five practical improvements to make the game easier to orient and more rewarding for beginners."
+          ],
+          "notes": [
+            "Middle C and all C lanes automatically adapt to both dark and light themes."
+          ]
+        },
+        {
+          "heading": "Songs always start from the beginning when reopened",
+          "what": [
+            "Leaving a song after scrubbing the progress bar now clears the saved jump position, so reopening the same song or picking a new song always starts cleanly from the beginning (unless you tapped a specific practice section)."
+          ],
+          "why": [
+            "Jaden spotted that after jumping ahead in a song and backing out, the next song opened at that old timestamp instead of 0:00 (App.tsx left seekTrigger set across screen changes)."
+          ],
+          "notes": [
+            "Also cleared on Restart and Play Again."
+          ]
+        },
+        {
+          "heading": "Pedal visuals: solid yellow line always means PRESS",
+          "what": [
+            "Every yellow pedal hold now starts with a bright solid yellow line along its bottom (leading) edge, and no line is drawn on lifts: solid yellow line = press, yellow tint = hold down, dark gap = foot up."
+          ],
+          "why": [
+            "Jaden spotted that v20's real 0.1 s lift gaps made the old v17 tap lines sit at the LIFT (bottom of the dark gap) while leaving the start of the new yellow hold with no line at all — completely backwards. Putting the bright yellow line at the press edge of every band keeps quick taps clearly separated by a short dark lift gap followed immediately by the press line."
+          ],
+          "notes": [
+            "Single consistent rule across Hard, Expert, and Listen: no separate press vs tap line logic."
+          ]
+        },
+        {
+          "heading": "Natural Listen playback: sustain pedal, full song balance, and higher piano polyphony",
+          "what": [
+            "The tablet/PC sound engine now holds Listen and Fill In Extra Notes notes while the sustain pedal is down and damps them cleanly when the pedal lifts, matching how a real piano sounds.",
+            "Listen mode now always plays the full song (including simplified notes and trimmed wide-chord inner notes) at natural volume balance (90% vs 84% on tablet, 92% vs 88% on piano), even if Fill In Extra Notes is switched off for playing.",
+            "Raised the recorded grand piano's simultaneous-note limit from 22 to 48 (keeping the 24-note cap for heavier synth sounds), softened the damper fade (0.28 s -> 0.42 s), and brightened soft ballad notes so quiet intros stay clear instead of muffled."
+          ],
+          "why": [
+            "Jaden noticed Let It Go sounded less natural in Listen mode. Measuring Let It Go showed the hand-jump rule was not shortening the sound (soundDuration was already preserved), and no wide-chord notes were deleted, but three playback issues were hurting it: auto-pedal only held player notes and ignored Listen/backing notes (cutting 875 notes early in Let It Go), Listen played backing notes at 55% volume and darkened them on Easy/Medium/Hard, and big choruses hit 22–34 ringing notes and clipped older bass notes."
+          ],
+          "notes": [
+            "For songs imported before v17, re-import once so the game has their sustain pedal data; the balance, damper, and 48-note fixes apply right away to all songs.",
+            "Seeking, restarting, or switching songs now also lifts auto-pedal immediately."
+          ]
+        },
+        {
+          "heading": "Bluetooth fallback reporting and fresh scanning",
+          "what": [
+            "If Android's standard Bluetooth MIDI connection drops within 10 seconds and switches to the direct fallback, the MIDI screen now shows the fallback's result (connected, timed out, or the exact trace) instead of getting stuck on \"Trying direct mode...\".",
+            "When Android's standard Bluetooth MIDI is tried first, tapping Bluetooth MIDI now always runs a fresh 3-second scan instead of grabbing a leftover entry from Android's system Bluetooth menu."
+          ],
+          "why": [
+            "Found during code review of v18 before compiling the APK: the standard connection finishes the connect button right away, so any error or timeout from a later automatic fallback had nowhere to report, and the v15 paired-device shortcut conflicted with v18's advice not to pair in Android Settings."
+          ],
+          "notes": [
+            "Adds a 0.4 s pause before the direct fallback starts so Android's Bluetooth MIDI service finishes closing its old link cleanly.",
+            "Tested on Jaden's Pixel Tablet (Android 17, Dec 5 2026) with the Roland piano: Android's standard Bluetooth MIDI turned green and dropped in <1 s, and the direct fallback hit CCCD status=133. Jaden then tested Roland's own official app on the same tablet and got the exact same 'Could not pair with F3:...' error, while his iPhone connected to the piano immediately — confirming the piano is healthy and the pairing failure is an Android 17 / Pixel Tablet Bluetooth stack issue, not KeyStrike's code. USB-C to USB-B cable is the reliable path on this tablet."
+          ]
+        }
+      ]
+    },
+    {
       "version": "v20",
       "date": "2026-12-15",
       "status": "Built and checked on the PC (Jaden listened to the recorded piano on the PC; pedal repairs measured on the library; screens checked in a hidden browser). Not yet tried on the tablet or the Roland.",

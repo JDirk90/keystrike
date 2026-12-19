@@ -327,7 +327,10 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
   const playableNoteCount = useMemo(() => {
     if (!selectedSong) return 0;
     const littleHands = Boolean(profileMap.get(activeProfileId)?.littleHands);
-    const chart = applyHandReach(buildDifficultyNotes(selectedSong.notes, playDifficulty), littleHands);
+    const chart = applyHandReach(
+      buildDifficultyNotes(selectedSong.notes, playDifficulty, selectedSong.intensityTier ?? 5),
+      littleHands
+    );
     return chart.filter(
       (n) =>
         !n.backingOnly &&
@@ -655,7 +658,7 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
               <div className="diff-selector">
                 {DIFFICULTIES.map((d) => {
                   const subMap: Record<PlayDifficulty, string> = {
-                    easy: '1 Hand · Rainbow',
+                    easy: '1 Hand · Melody',
                     medium: '2 Hands · Light',
                     hard: 'Full Chords',
                     expert: 'All Notes',

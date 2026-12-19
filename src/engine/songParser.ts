@@ -163,7 +163,11 @@ export async function parseMidiFile(file: File, folderHint?: string): Promise<So
   const buf = await file.arrayBuffer();
   const midi = new Midi(buf);
 
-  const bpm = Math.round(midi.header.tempos[0]?.bpm || 110);
+  const hasExplicitTempo = midi.header.tempos.length > 0 && midi.header.tempos[0].bpm > 0;
+  const bpm = Math.round(hasExplicitTempo ? midi.header.tempos[0].bpm : 120);
+  const ts = midi.header.timeSignatures[0]?.timeSignature;
+  const beatsPerMeasure =
+    ts && ts[0] > 0 && ts[1] > 0 ? Math.max(2, Math.min(6, Math.round(ts[0] * (4 / ts[1])))) : 4;
 
   // Filter out empty tracks and drum/percussion tracks (MIDI channel 9 / 0-indexed)
   const pitchedTracks = midi.tracks.filter(
@@ -330,6 +334,8 @@ export async function parseMidiFile(file: File, folderHint?: string): Promise<So
     intensityTier: metrics.tier,
     intensityMetrics: metrics,
     bpm,
+    hasExplicitTempo,
+    beatsPerMeasure,
     duration,
     notes: finalNotes,
     source: 'imported',
@@ -412,6 +418,8 @@ export async function parseMusicXmlFile(file: File, folderHint?: string): Promis
   const stepMap: Record<string, number> = { C: 0, D: 2, E: 4, F: 5, G: 7, A: 9, B: 11 };
   let divisions = 1;
   let bpm = 100;
+  let hasExplicitTempo = false;
+  let beatsPerMeasure = 4;
   let cursorTime = 0; // seconds
   let lastNoteStart = 0;
   let hasTwoStaves = false;
@@ -430,17 +438,30 @@ export async function parseMusicXmlFile(file: File, folderHint?: string): Promis
         if (divText) divisions = Math.max(1, parseFloat(divText));
         const stavesText = el.querySelector('staves')?.textContent;
         if (stavesText && parseInt(stavesText, 10) >= 2) hasTwoStaves = true;
+        const beatsText = el.querySelector('time > beats')?.textContent;
+        const beatTypeText = el.querySelector('time > beat-type')?.textContent;
+        if (beatsText && beatTypeText) {
+          const num = parseInt(beatsText, 10);
+          const den = parseInt(beatTypeText, 10);
+          if (num > 0 && den > 0) beatsPerMeasure = Math.max(2, Math.min(6, Math.round(num * (4 / den))));
+        }
       } else if (tag === 'direction') {
         const soundTempo = el.querySelector('sound[tempo]')?.getAttribute('tempo');
         if (soundTempo) {
           const parsed = parseFloat(soundTempo);
-          if (parsed > 20 && parsed < 320) bpm = parsed;
+          if (parsed > 20 && parsed < 320) {
+            bpm = parsed;
+            hasExplicitTempo = true;
+          }
         }
       } else if (tag === 'sound') {
         const tAttr = el.getAttribute('tempo');
         if (tAttr) {
           const parsed = parseFloat(tAttr);
-          if (parsed > 20 && parsed < 320) bpm = parsed;
+          if (parsed > 20 && parsed < 320) {
+            bpm = parsed;
+            hasExplicitTempo = true;
+          }
         }
       } else if (tag === 'backup') {
         const dur = parseFloat(el.querySelector('duration')?.textContent || '0');
@@ -527,6 +548,8 @@ export async function parseMusicXmlFile(file: File, folderHint?: string): Promis
     intensityTier: metrics.tier,
     intensityMetrics: metrics,
     bpm: Math.round(bpm),
+    hasExplicitTempo,
+    beatsPerMeasure,
     duration,
     notes: finalNotes,
     source: 'imported',

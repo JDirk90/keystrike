@@ -15,6 +15,7 @@ import {
   Sparkles,
   Star,
   Sun,
+  Target,
   Trophy,
   Zap,
 } from 'lucide-react';
@@ -69,6 +70,8 @@ import { LibraryView } from './components/LibraryView';
 import { MidiModal } from './components/MidiModal';
 import { ProfileModal } from './components/ProfileModal';
 import { SoundModal } from './components/SoundModal';
+import { PracticeModal } from './components/PracticeModal';
+import type { PracticeExercise } from './engine/practiceExercises';
 import { ProgressBar } from './components/ProgressBar';
 import {
   getSongSections,
@@ -161,6 +164,7 @@ export function App() {
   const [showMidiModal, setShowMidiModal] = useState(false);
   const [showProfileModal, setShowProfileModal] = useState(false);
   const [showSoundModal, setShowSoundModal] = useState(false);
+  const [showPracticeModal, setShowPracticeModal] = useState(false);
   const [showPracticePanel, setShowPracticePanel] = useState(false);
 
   // MIDI devices & activity
@@ -500,7 +504,15 @@ export function App() {
     setShowPracticePanel(false);
     setView('play');
     setIsPlaying(true);
+    setSeekTrigger(null);
+    setCurrentTime(section ? section.start : 0);
     setRestartSeq((s) => s + 1);
+  };
+
+  const handleStartPractice = (exercise: PracticeExercise, selectedMode: GameMode) => {
+    setShowPracticeModal(false);
+    setPlayDifficulty('expert');
+    handlePlaySong(exercise.song, selectedMode, null);
   };
 
   const handleStartFreePlay = () => {
@@ -511,6 +523,8 @@ export function App() {
     setMode('freeplay');
     setCompletionModal(null);
     setShowPracticePanel(false);
+    setSeekTrigger(null);
+    setCurrentTime(0);
     setView('play');
     setIsPlaying(true);
   };
@@ -520,6 +534,8 @@ export function App() {
     audioSynth.stopAll();
     midiInput.stopAllOutputNotes();
     setIsPlaying(false);
+    setSeekTrigger(null);
+    setCurrentTime(0);
     setCompletionModal(null);
     setShowPracticePanel(false);
     setView('library');
@@ -605,7 +621,13 @@ export function App() {
       setIsPlaying(false);
       if (!activeSong || !activeProfile || mode === 'listen') return;
 
-      const ranked = mode === 'arcade' && !wasAssisted && tempo >= 0.99 && finalStats.hitNotes > 0;
+      const ranked =
+        mode === 'arcade' &&
+        activeSong.pack !== 'Practice' &&
+        !wasAssisted &&
+        tempo >= 0.99 &&
+        (handMode === 'both' || playDifficulty === 'easy') &&
+        finalStats.hitNotes > 0;
       const prevBest = scores
         .filter((s) => s.songId === activeSong.id)
         .reduce((max, s) => Math.max(max, s.score), 0);
@@ -737,6 +759,11 @@ export function App() {
                   <Layers size={14} /> Packs
                 </span>
               </button>
+              <button className="skew-tab" onClick={() => setShowPracticeModal(true)}>
+                <span>
+                  <Target size={14} /> Practice
+                </span>
+              </button>
               <button className="skew-tab" onClick={handleStartFreePlay}>
                 <span>
                   <Sparkles size={14} /> Jam
@@ -777,7 +804,7 @@ export function App() {
             >
               <span className={`status-dot ${isHardwareConnected ? 'on' : ''}`} />
               <span className="hide-sm">
-                {isHardwareConnected ? midiDevices[0].name.slice(0, 14) : 'MIDI'}
+                {isHardwareConnected ? 'Connected' : 'MIDI'}
               </span>
             </button>
 
@@ -803,7 +830,7 @@ export function App() {
               <span className="hud-sub">
                 {mode === 'freeplay'
                   ? isHardwareConnected
-                    ? `${INSTRUMENTS[activeInstrument].icon} ${midiDevices[0].name}`
+                    ? `${INSTRUMENTS[activeInstrument].icon} Piano`
                     : `${INSTRUMENTS[activeInstrument].icon} ${INSTRUMENTS[activeInstrument].label} · Keys A–L`
                   : mode === 'listen'
                     ? `${INSTRUMENTS[activeInstrument].icon} ${INSTRUMENTS[activeInstrument].label} · ${Math.round(tempo * 100)}%`
@@ -821,6 +848,8 @@ export function App() {
                     setPractice(null);
                     setCompletionModal(null);
                     setWasAssisted(false);
+                    setSeekTrigger(null);
+                    setCurrentTime(0);
                     setIsPlaying(true);
                     setRestartSeq((s) => s + 1);
                   }}
@@ -895,7 +924,10 @@ export function App() {
                 <div className="segmented-control hand-ctrl hud-hand-ctrl">
                   <button
                     className={handMode === 'left' ? 'active left' : ''}
-                    onClick={() => setHandMode('left')}
+                    onClick={() => {
+                      if (playDifficulty !== 'easy') setWasAssisted(true);
+                      setHandMode('left');
+                    }}
                   >
                     L
                   </button>
@@ -907,7 +939,10 @@ export function App() {
                   </button>
                   <button
                     className={handMode === 'right' ? 'active right' : ''}
-                    onClick={() => setHandMode('right')}
+                    onClick={() => {
+                      if (playDifficulty !== 'easy') setWasAssisted(true);
+                      setHandMode('right');
+                    }}
                   >
                     R
                   </button>
@@ -1212,6 +1247,8 @@ export function App() {
                       onClick={() => {
                         setCompletionModal(null);
                         setWasAssisted(false);
+                        setSeekTrigger(null);
+                        setCurrentTime(0);
                         setIsPlaying(true);
                         setRestartSeq((s) => s + 1);
                       }}
@@ -1248,6 +1285,13 @@ export function App() {
           settings={settings}
           onUpdateSettings={updateSettings}
           onClose={() => setShowSoundModal(false)}
+        />
+      )}
+
+      {showPracticeModal && (
+        <PracticeModal
+          onStart={handleStartPractice}
+          onClose={() => setShowPracticeModal(false)}
         />
       )}
 

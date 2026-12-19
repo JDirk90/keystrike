@@ -265,10 +265,15 @@ function pickReachableChord(
  * Generates a playable note chart for Easy / Medium / Hard / Expert from ANY song's notes.
  * Enforces realistic human hand spans (no >1-octave impossible 4-hand duet stretches!)
  * while keeping omitted duet/harmony notes as `backingOnly: true` for rich backing audio.
+ *
+ * When `tier` (1..10) is supplied, Easy and Medium scale to the song's difficulty:
+ *   - Low tiers (1-2): keep the real melody/notes intact (don't gut Frere Jacques!)
+ *   - High tiers (8-10): thin out fast runs further so Easy/Medium stay genuinely playable.
  */
 export function buildDifficultyNotes(
   notes: NoteEvent[],
-  difficulty: PlayDifficulty
+  difficulty: PlayDifficulty,
+  tier = 5
 ): NoteEvent[] {
   if (notes.length === 0) return [];
 
@@ -295,6 +300,12 @@ export function buildDifficultyNotes(
 
   // Pick the highest/strongest melody note in each time window so arpeggio sparkles don't steal slots
   const pickMelodyLine = (groups: NoteEvent[][], minGap: number) => {
+    if (minGap <= 0) {
+      for (const grp of groups) {
+        keptIds.add(grp[grp.length - 1].id);
+      }
+      return;
+    }
     const lookahead = Math.min(0.14, minGap * 0.45);
     let i = 0;
     while (i < groups.length) {
@@ -319,15 +330,28 @@ export function buildDifficultyNotes(
   const lhGroups = groupHand('left');
 
   if (difficulty === 'easy') {
-    pickMelodyLine(rhGroups, 0.36);
+    const easyGap = tier <= 2 ? 0 : tier <= 4 ? 0.24 : tier <= 7 ? 0.38 : 0.5;
+    pickMelodyLine(rhGroups, easyGap);
   } else if (difficulty === 'medium') {
-    pickMelodyLine(rhGroups, 0.21);
-    let lastBassTime = -1;
-    for (const grp of lhGroups) {
-      const root = grp[0];
-      if (lastBassTime >= 0 && root.time - lastBassTime < 0.72) continue;
-      keptIds.add(root.id);
-      lastBassTime = root.time;
+    if (tier <= 2) {
+      // Low-tier songs keep their full playable arrangement on Medium
+      for (const grp of rhGroups) {
+        for (const n of pickReachableChord(grp, true, 12, 3)) keptIds.add(n.id);
+      }
+      for (const grp of lhGroups) {
+        for (const n of pickReachableChord(grp, false, 12, 3)) keptIds.add(n.id);
+      }
+    } else {
+      const rhGap = tier <= 4 ? 0.16 : tier <= 7 ? 0.24 : 0.32;
+      const lhGap = tier <= 4 ? 0.5 : tier <= 7 ? 0.72 : 0.9;
+      pickMelodyLine(rhGroups, rhGap);
+      let lastBassTime = -1;
+      for (const grp of lhGroups) {
+        const root = grp[0];
+        if (lastBassTime >= 0 && root.time - lastBassTime < lhGap) continue;
+        keptIds.add(root.id);
+        lastBassTime = root.time;
+      }
     }
   } else if (difficulty === 'hard') {
     const processHard = (groups: NoteEvent[][], isRight: boolean) => {

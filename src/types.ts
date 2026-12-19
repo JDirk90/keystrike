@@ -46,6 +46,8 @@ export interface NoteEvent {
   /** True when simplified out by Easy/Medium/Hard (can still play softly in backing audio) */
   backingOnly?: boolean;
   soundDuration?: number; // full ringing length when the bar was shortened (engine/handReach.ts); playback uses this
+  /** Optional textbook piano finger number (1 = thumb .. 5 = pinky), used on Practice warmups only */
+  finger?: 1 | 2 | 3 | 4 | 5;
 }
 
 export interface IntensityMetrics {
@@ -67,6 +69,10 @@ export interface SongData {
   intensityTier?: number; // 1..10 auto-computed from actual notes
   intensityMetrics?: IntensityMetrics;
   bpm: number;
+  /** True when the file explicitly wrote a tempo event (false when missing / defaulted) */
+  hasExplicitTempo?: boolean;
+  /** Quarter-note beats per measure (4 for 4/4, 3 for 3/4 or 6/8, 2 for 2/4) */
+  beatsPerMeasure?: number;
   duration: number; // seconds
   notes: NoteEvent[];
   source: 'builtin' | 'imported';

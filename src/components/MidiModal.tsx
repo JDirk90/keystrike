@@ -3,6 +3,7 @@ import { Bluetooth, CheckCircle2, Piano, Usb, X, AlertCircle } from 'lucide-reac
 import type { AppSettings, MidiDeviceSummary } from '../types';
 import { midiInput } from '../engine/midiInput';
 import type { NativeBleMidiCandidate } from '../engine/nativeMidi';
+import { cleanMidiDeviceName } from '../engine/musicUtils';
 
 interface MidiModalProps {
   devices: MidiDeviceSummary[];
@@ -27,7 +28,15 @@ export const MidiModal: React.FC<MidiModalProps> = ({
 
   useEffect(() => {
     return midiInput.subscribeBleStatus((msg) => {
-      setStatusMsg({ ok: !msg.toLowerCase().includes('dropped'), text: msg });
+      const lower = msg.toLowerCase();
+      const isErr =
+        lower.includes('dropped') ||
+        lower.includes('disconnected') ||
+        lower.includes('failed') ||
+        lower.includes('timed out') ||
+        lower.includes('rejected') ||
+        lower.includes('error');
+      setStatusMsg({ ok: !isErr, text: msg });
     });
   }, []);
 
@@ -107,7 +116,7 @@ export const MidiModal: React.FC<MidiModalProps> = ({
             <Piano size={20} />
             <h2>MIDI Setup</h2>
             <span style={{ fontSize: 11, opacity: 0.55, marginLeft: 4 }}>
-              {isNative ? 'Android APK v20' : 'v20'}
+              {isNative ? 'Android APK v21' : 'v21'}
             </span>
           </div>
           <button className="icon-btn" onClick={onClose} aria-label="Close">
@@ -189,7 +198,7 @@ export const MidiModal: React.FC<MidiModalProps> = ({
                 {devices.map((d) => (
                   <span key={d.id} className="device-chip online">
                     {d.transport === 'usb' ? <Usb size={13} /> : <Bluetooth size={13} />}
-                    {d.name}
+                    {cleanMidiDeviceName(d.name)}
                   </span>
                 ))}
               </div>

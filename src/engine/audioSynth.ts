@@ -6,9 +6,11 @@ interface ActiveVoice {
   stop: (releaseSeconds?: number) => void;
   heldByKey: boolean;
   startedAt: number;
+  releaseDefault: number;
 }
 
-const MAX_VOICES = 22;
+const MAX_VOICES_SAMPLED = 48; // recorded grand piano uses 1 buffer node per note (lightweight)
+const MAX_VOICES_SYNTH = 24; // multi-oscillator synth voices stay capped for smooth mobile playback
 
 /**
  * Recorded grand piano for the "Grand Piano" sound (v20): Salamander Grand Piano V3 by Alexander
@@ -217,34 +219,33 @@ export class PianoAudioSynth {
     const wasDown = this.sustainDown;
     this.sustainDown = down;
     if (wasDown && !down) {
-      // Pedal lifted: player notes no longer held by a key stop (backing notes end on their own)
+      // Pedal lifted: every note whose finger/duration already ended damps cleanly
       for (const [key, voice] of this.voices.entries()) {
-        if (!voice.heldByKey && key.startsWith('player:')) {
-          voice.stop(0.24);
+        if (!voice.heldByKey) {
+          voice.stop(voice.releaseDefault);
           this.voices.delete(key);
         }
       }
     }
   }
 
-  private enforcePolyphonyCap() {
-    if (this.voices.size < MAX_VOICES) return;
-    // Evict oldest voice (preferring backing voices first so player notes stay crisp)
-    let oldest: ActiveVoice | null = null;
+  private enforcePolyphonyCap(maxVoices: number) {
+    if (this.voices.size < maxVoices) return;
+    // Evict oldest already-released backing voice first, then oldest backing, then oldest player
+    const rank = (v: ActiveVoice) =>
+      (v.key.startsWith('backing:') ? 0 : 2) + (v.heldByKey ? 1 : 0);
+    let victim: ActiveVoice | null = null;
+    let victimRank = 99;
     for (const v of this.voices.values()) {
-      const isBacking = v.key.startsWith('backing:');
-      const oldestBacking = oldest ? oldest.key.startsWith('backing:') : false;
-      if (
-        !oldest ||
-        (isBacking && !oldestBacking) ||
-        (isBacking === oldestBacking && v.startedAt < oldest.startedAt)
-      ) {
-        oldest = v;
+      const r = rank(v);
+      if (!victim || r < victimRank || (r === victimRank && v.startedAt < victim.startedAt)) {
+        victim = v;
+        victimRank = r;
       }
     }
-    if (oldest) {
-      oldest.stop(0.03);
-      this.voices.delete(oldest.key);
+    if (victim) {
+      victim.stop(0.06);
+      this.voices.delete(victim.key);
     }
   }
 
@@ -259,13 +260,15 @@ export class PianoAudioSynth {
       this.voices.delete(voiceKey);
     }
 
-    this.enforcePolyphonyCap();
+    const voiceType = this.currentVoice;
+    const isBacking = channel === 'backing';
+    const sampledPiano = TABLET_PIANO_VOICES.has(voiceType) ? this.nearestPianoSample(midi) : null;
+
+    this.enforcePolyphonyCap(sampledPiano ? MAX_VOICES_SAMPLED : MAX_VOICES_SYNTH);
 
     const now = ctx.currentTime;
     const freq = midiToFrequency(midi);
     const vel = Math.max(0.1, Math.min(1, velocity));
-    const voiceType = this.currentVoice;
-    const isBacking = channel === 'backing';
 
     // Every sound source (tone oscillators, LFOs, noise). oscs[0] is always a tone oscillator.
     const oscs: AudioScheduledSourceNode[] = [];
@@ -379,11 +382,9 @@ export class PianoAudioSynth {
     };
 
     let releaseDefault = 0.2;
-    let autoReleaseLevel: number | undefined; // gain to fade from when a timed note ends (default below)
     let maxNaturalDur = 4.2;
 
     // On the tablet/PC, the song-pack sounds (except 8-bit) play the recorded grand piano (v20)
-    const sampledPiano = TABLET_PIANO_VOICES.has(voiceType) ? this.nearestPianoSample(midi) : null;
     if (sampledPiano) {
       // Recorded grand piano (Salamander): nearest recording (at most a semitone away), pitched; it fades on its own
       const sample = sampledPiano;
@@ -396,15 +397,14 @@ export class PianoAudioSynth {
       oscs.push(src);
       nodesToDisconnect.push(src);
       if (filter) {
-        // softer notes sound a little darker, as on a real piano
+        // softer notes sound gently warmer without getting muffled on quiet ballads
         filter.Q.value = 0.5;
-        filter.frequency.setValueAtTime(Math.min(18000, 1800 + vel * vel * 14000), now);
+        filter.frequency.setValueAtTime(Math.min(18000, 2800 + Math.pow(vel, 1.4) * 14000), now);
       }
       const level = baseAmp * sample.gain * PIANO_SAMPLE_LEVEL;
       env.gain.setValueAtTime(0.0001, now);
       env.gain.linearRampToValueAtTime(level, now + 0.003);
-      autoReleaseLevel = level;
-      releaseDefault = 0.28; // damper: about a quarter second
+      releaseDefault = 0.42; // natural grand piano damper fade
       maxNaturalDur = sample.buffer.duration / rate;
     } else if (voiceType === 'epiano') {
       addOsc('sine', 1, 0.72);
@@ -742,10 +742,19 @@ export class PianoAudioSynth {
 
     env.connect(this.masterGain);
 
+    let releaseTimer: number | null = null;
+    const clearReleaseTimer = () => {
+      if (releaseTimer !== null) {
+        window.clearTimeout(releaseTimer);
+        releaseTimer = null;
+      }
+    };
+
     let cleaned = false;
     const cleanupGraph = () => {
       if (cleaned) return;
       cleaned = true;
+      clearReleaseTimer();
       if (this.voices.get(voiceKey) === voice) {
         this.voices.delete(voiceKey);
       }
@@ -762,6 +771,7 @@ export class PianoAudioSynth {
     const stop = (releaseSeconds = releaseDefault) => {
       if (stopped) return;
       stopped = true;
+      clearReleaseTimer();
       const t = ctx.currentTime;
       const rel = Math.max(0.02, releaseSeconds);
       try {
@@ -784,29 +794,34 @@ export class PianoAudioSynth {
     const voice: ActiveVoice = {
       key: voiceKey,
       stop,
-      heldByKey: autoReleaseSec === undefined,
+      heldByKey: true,
       startedAt: now,
+      releaseDefault,
     };
     this.voices.set(voiceKey, voice);
 
     // Guarantee full audio node disconnection the instant the primary oscillator finishes
     oscs[0].onended = cleanupGraph;
 
+    // Hard safety stop so held or sustained notes can never leak forever
+    for (const osc of oscs) {
+      osc.stop(now + maxNaturalDur + 0.25);
+    }
+
     if (autoReleaseSec !== undefined) {
-      // Schedule release directly on Web Audio's hardware clock (zero setTimeout overhead)
+      // Timed playback (Listen / Fill In Extra Notes): release after the note's written length,
+      // unless the sustain pedal is currently down — in which case applySustain() damps it when lifted.
       const holdSec = Math.max(0.06, Math.min(autoReleaseSec, maxNaturalDur));
-      const relStart = now + holdSec;
-      const relEnd = relStart + releaseDefault;
-      env.gain.setValueAtTime(Math.max(0.0001, autoReleaseLevel ?? baseAmp * 0.45), relStart);
-      env.gain.exponentialRampToValueAtTime(0.0001, relEnd);
-      for (const osc of oscs) {
-        osc.stop(relEnd + 0.025);
-      }
-    } else {
-      // Hard safety stop so held notes can never leak forever if a noteoff is missed
-      for (const osc of oscs) {
-        osc.stop(now + maxNaturalDur + 2.0);
-      }
+      releaseTimer = window.setTimeout(() => {
+        releaseTimer = null;
+        if (stopped || cleaned) return;
+        voice.heldByKey = false;
+        if (this.sustainDown) return;
+        voice.stop(releaseDefault);
+        if (this.voices.get(voiceKey) === voice) {
+          this.voices.delete(voiceKey);
+        }
+      }, holdSec * 1000);
     }
   }
 
@@ -818,7 +833,7 @@ export class PianoAudioSynth {
     if (channel === 'player' && this.sustainDown) {
       return;
     }
-    voice.stop(0.2);
+    voice.stop(voice.releaseDefault);
     this.voices.delete(voiceKey);
   }
 
