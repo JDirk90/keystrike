@@ -3,6 +3,54 @@
   "intro": "What changed in each version, and why. Newest first. The Word copy is rebuilt from docs/change-log.json with: npm run docs",
   "entries": [
     {
+      "version": "v22",
+      "date": "2026-12-19",
+      "status": "Shipped: KeyStrike.apk rebuilt, deployed to Netlify, and pushed to GitHub.",
+      "sections": [
+        {
+          "heading": "Top bar redesign with 10% tempo controls and right-side ranked score",
+          "what": [
+            "Moved the play/pause, restart, and section jump buttons into the center of the top bar, paired directly with an inline - / 100% / + tempo stepper (10% steps from 30% to 120%; tap the percentage to snap straight back to 100%).",
+            "Moved the Score & Combo readout to a compact block on the right side, and it now disappears completely whenever a run doesn't count for a high score (Wait mode, Listen mode, slowed-down runs, section loops, Practice warmups, or single-hand on Medium/Hard/Expert). Score never sits in the center.",
+            "Simplified the Sliders menu to just the four display/click toggles (Click, Count-In, Labels, Colors)."
+          ],
+          "why": [
+            "Jaden wanted one-tap tempo changes right next to play, replay, and section jumps without digging into a menu, and wanted score out of the way whenever you aren't going for a high score."
+          ],
+          "notes": [
+            "To revert: restore the previous stage-hud layout in src/App.tsx and src/index.css."
+          ]
+        },
+        {
+          "heading": "Tighter exact-fit keyboard range and no ghostly other-hand notes",
+          "what": [
+            "Changed computeKeyboardRange() in src/engine/musicUtils.ts to fit strictly from the lowest played key to the highest played key (zero extra padding, white-key edges so no black key is clipped, and a 1-octave C-to-C minimum for tiny 5-note songs).",
+            "Keyboard zoom now follows both Difficulty and Hand (L / Both / R), and dim ghostly other-hand bars are hidden whenever you're playing one hand (including Easy). Backing audio still plays softly if Fill In Extra Notes is on."
+          ],
+          "why": [
+            "Locking the edges to C's added up to two extra octaves of unused keys, and Easy / single-hand modes stayed zoomed out showing dim left-hand bars."
+          ],
+          "notes": [
+            "Settings -> Keyboard Range -> 88 Keys still shows the full piano whenever wanted."
+          ]
+        },
+        {
+          "heading": "Calm Wait mode end screen (no stars or score)",
+          "what": [
+            "Replaced the star/score/leaderboard victory modal in Wait mode with a calm 'Notes Learned' card.",
+            "Multi-section songs show a clickable smooth-vs-sticky section strip (measured quietly from how long Wait mode paused in each section) with a 'Loop section X' shortcut for the stickiest part.",
+            "Added a primary 'Play at 50%' button to step straight from Wait mode into Play mode at half speed, alongside 'Wait Again' and 'Songs'."
+          ],
+          "why": [
+            "Getting 5 stars and 100% in Wait mode felt artificial since you can't miss; Jaden usually starts Play mode at 50% right after learning the notes in Wait mode."
+          ],
+          "notes": [
+            "Play mode still shows the full stars, score, judgment breakdown, timing meter, and leaderboard."
+          ]
+        }
+      ]
+    },
+    {
       "version": "v21",
       "date": "2026-12-18",
       "status": "Shipped: KeyStrike.apk rebuilt, deployed to Netlify, and pushed to GitHub.",

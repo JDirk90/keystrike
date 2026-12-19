@@ -164,6 +164,27 @@ export function gradeSections(
   });
 }
 
+/** Smoothness grading for Wait mode: based on average pause time per note in each section. */
+export function gradeWaitSections(
+  sections: SongSection[],
+  results: { time: number; waitSec?: number }[]
+): SectionResult[] {
+  return sections.map((section, index) => {
+    const inSec = results.filter((r) => r.time >= section.start - 0.01 && r.time < section.end - 0.001);
+    const totalWait = inSec.reduce((sum, r) => sum + (r.waitSec ?? 0), 0);
+    const avgWait = inSec.length ? totalWait / inSec.length : 0;
+    const grade: SectionResult['grade'] = avgWait <= 0.35 ? 'good' : avgWait <= 0.9 ? 'ok' : 'rough';
+    const smoothness = Math.max(0, Math.min(100, Math.round(100 - avgWait * 50)));
+    return {
+      index,
+      section,
+      notes: inSec.length,
+      accuracy: smoothness,
+      grade,
+    };
+  });
+}
+
 /** A section chosen for practice (its number in the song, counting from 0). */
 export interface PracticeSection extends SongSection {
   index: number;

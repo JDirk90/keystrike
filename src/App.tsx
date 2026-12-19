@@ -1,15 +1,18 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowLeft,
+  CheckCircle2,
   ChevronLeft,
   ChevronRight,
   Flame,
   Layers,
+  Minus,
   Moon,
   Music,
   Pause,
   Piano,
   Play,
+  Plus,
   RotateCcw,
   SlidersHorizontal,
   Sparkles,
@@ -76,6 +79,7 @@ import { ProgressBar } from './components/ProgressBar';
 import {
   getSongSections,
   gradeSections,
+  gradeWaitSections,
   type PracticeSection,
   type SectionResult,
 } from './engine/sections';
@@ -484,7 +488,8 @@ export function App() {
   const handlePlaySong = (
     song: SongData,
     selectedMode: GameMode,
-    section: PracticeSection | null = null
+    section: PracticeSection | null = null,
+    initialTempo = 1.0
   ) => {
     audioSynth.unlock();
     setPractice(section);
@@ -498,8 +503,8 @@ export function App() {
     setActiveSong(song);
     setMode(selectedMode);
     setHandMode('both');
-    setTempo(1.0);
-    setWasAssisted(false);
+    setTempo(initialTempo);
+    setWasAssisted(initialTempo < 0.99);
     setCompletionModal(null);
     setShowPracticePanel(false);
     setView('play');
@@ -507,6 +512,12 @@ export function App() {
     setSeekTrigger(null);
     setCurrentTime(section ? section.start : 0);
     setRestartSeq((s) => s + 1);
+  };
+
+  const stepTempo = (delta: number) => {
+    const next = Math.round(Math.max(0.3, Math.min(1.2, tempo + delta)) * 10) / 10;
+    if (next < 0.99) setWasAssisted(true);
+    setTempo(next);
   };
 
   const handleStartPractice = (exercise: PracticeExercise, selectedMode: GameMode) => {
@@ -617,7 +628,10 @@ export function App() {
   }, []);
 
   const handleSongComplete = useCallback(
-    async (finalStats: GameStats, results: { time: number; judgment: string }[] = []) => {
+    async (
+      finalStats: GameStats,
+      results: { time: number; judgment: string; waitSec?: number }[] = []
+    ) => {
       setIsPlaying(false);
       if (!activeSong || !activeProfile || mode === 'listen') return;
 
@@ -661,7 +675,13 @@ export function App() {
 
       const songSections = getSongSections(activeSong);
       const sectionResults =
-        mode === 'arcade' && songSections.length > 1 ? gradeSections(songSections, results) : [];
+        songSections.length > 1
+          ? mode === 'wait'
+            ? gradeWaitSections(songSections, results)
+            : mode === 'arcade'
+              ? gradeSections(songSections, results)
+              : []
+          : [];
       setCompletionModal({ stats: finalStats, isNewRecord, ranked, sections: sectionResults });
     },
     [activeSong, activeProfile, scores, mode, handMode, playDifficulty, tempo, wasAssisted]
@@ -833,92 +853,124 @@ export function App() {
                     ? `${INSTRUMENTS[activeInstrument].icon} Piano`
                     : `${INSTRUMENTS[activeInstrument].icon} ${INSTRUMENTS[activeInstrument].label} · Keys A–L`
                   : mode === 'listen'
-                    ? `${INSTRUMENTS[activeInstrument].icon} ${INSTRUMENTS[activeInstrument].label} · ${Math.round(tempo * 100)}%`
-                    : `${activeProfile?.avatar ?? ''} ${INSTRUMENTS[activeInstrument].icon} ${PLAY_DIFFICULTY_INFO[playDifficulty].label} · ${Math.round(tempo * 100)}%`}
+                    ? `🎧 Listen · ${PLAY_DIFFICULTY_INFO[playDifficulty].label}`
+                    : `${activeProfile?.avatar ?? ''} ${INSTRUMENTS[activeInstrument].icon} ${PLAY_DIFFICULTY_INFO[playDifficulty].label}${mode === 'wait' ? ' · Wait' : ''}`}
               </span>
             </div>
+          </div>
 
-            {/* Where you are in the song: restart, previous section, play/pause, next section */}
+          <div className="hud-center">
             {mode !== 'freeplay' && (
-              <div className="hud-transport">
-                <button
-                  className="icon-btn hud-btn"
-                  onClick={() => {
-                    // Restart = the whole song from the beginning (also leaves section practice)
-                    setPractice(null);
-                    setCompletionModal(null);
-                    setWasAssisted(false);
-                    setSeekTrigger(null);
-                    setCurrentTime(0);
-                    setIsPlaying(true);
-                    setRestartSeq((s) => s + 1);
-                  }}
-                  title="Restart"
-                >
-                  <RotateCcw size={22} />
-                </button>
-                {activeSections.length > 1 && (
+              <div className="hud-controls-group">
+                {/* Transport: restart, previous section, play/pause, next section */}
+                <div className="hud-transport">
                   <button
                     className="icon-btn hud-btn"
-                    onClick={() => jumpSection(-1)}
-                    disabled={sectionTarget(-1) === null}
-                    aria-label="Previous section"
+                    onClick={() => {
+                      // Restart = the whole song from the beginning (also leaves section practice)
+                      setPractice(null);
+                      setCompletionModal(null);
+                      setWasAssisted(tempo < 0.99);
+                      setSeekTrigger(null);
+                      setCurrentTime(0);
+                      setIsPlaying(true);
+                      setRestartSeq((s) => s + 1);
+                    }}
+                    title="Restart"
                   >
-                    <ChevronLeft size={24} />
+                    <RotateCcw size={22} />
                   </button>
-                )}
-                <button
-                  className="icon-btn hud-btn primary"
-                  onClick={() => {
-                    audioSynth.unlock();
-                    setIsPlaying((p) => !p);
-                  }}
-                  aria-label={isPlaying ? 'Pause' : 'Play'}
-                >
-                  {isPlaying ? <Pause size={22} /> : <Play size={22} fill="currentColor" />}
-                </button>
-                {activeSections.length > 1 && (
+                  {activeSections.length > 1 && (
+                    <button
+                      className="icon-btn hud-btn"
+                      onClick={() => jumpSection(-1)}
+                      disabled={sectionTarget(-1) === null}
+                      aria-label="Previous section"
+                    >
+                      <ChevronLeft size={24} />
+                    </button>
+                  )}
                   <button
-                    className="icon-btn hud-btn"
-                    onClick={() => jumpSection(1)}
-                    disabled={sectionTarget(1) === null}
-                    aria-label="Next section"
+                    className="icon-btn hud-btn primary"
+                    onClick={() => {
+                      audioSynth.unlock();
+                      setIsPlaying((p) => !p);
+                    }}
+                    aria-label={isPlaying ? 'Pause' : 'Play'}
                   >
-                    <ChevronRight size={24} />
+                    {isPlaying ? <Pause size={22} /> : <Play size={22} fill="currentColor" />}
                   </button>
-                )}
+                  {activeSections.length > 1 && (
+                    <button
+                      className="icon-btn hud-btn"
+                      onClick={() => jumpSection(1)}
+                      disabled={sectionTarget(1) === null}
+                      aria-label="Next section"
+                    >
+                      <ChevronRight size={24} />
+                    </button>
+                  )}
+                </div>
+
+                <span className="hud-divider" aria-hidden="true" />
+
+                {/* Inline 10% tempo stepper (tap percentage to reset to 100%) */}
+                <div className="hud-tempo" role="group" aria-label="Tempo">
+                  <button
+                    className="icon-btn hud-btn hud-tempo-btn"
+                    onClick={() => stepTempo(-0.1)}
+                    disabled={tempo <= 0.31}
+                    title="Slower (-10%)"
+                    aria-label="Slower 10%"
+                  >
+                    <Minus size={18} />
+                  </button>
+                  <button
+                    className={`hud-tempo-val ${Math.abs(tempo - 1) > 0.01 ? 'modified' : ''}`}
+                    onClick={() => setTempo(1.0)}
+                    title="Tap to reset to 100%"
+                  >
+                    {Math.round(tempo * 100)}%
+                  </button>
+                  <button
+                    className="icon-btn hud-btn hud-tempo-btn"
+                    onClick={() => stepTempo(0.1)}
+                    disabled={tempo >= 1.19}
+                    title="Faster (+10%)"
+                    aria-label="Faster 10%"
+                  >
+                    <Plus size={18} />
+                  </button>
+                </div>
               </div>
             )}
           </div>
 
-          <div className="hud-center">
-            {mode !== 'freeplay' && mode !== 'listen' ? (
-              <div className="score-cluster">
-                <div className="score-box">
-                  <span className="score-label">SCORE</span>
-                  <strong>{stats.score.toLocaleString()}</strong>
-                </div>
-                <div className={`combo-box ${stats.combo >= 10 ? 'hot' : ''}`}>
-                  <span className="score-label">COMBO</span>
-                  <strong>
-                    {stats.combo >= 10 && <Flame size={15} />}
-                    {stats.combo}
-                    {stats.multiplier > 1 && <em className="mult-tag">{stats.multiplier}x</em>}
-                  </strong>
-                </div>
-                <div className="score-box">
-                  <span className="score-label">ACC</span>
-                  <strong>{stats.accuracy}%</strong>
-                </div>
-              </div>
-            ) : mode === 'listen' ? (
-              <div className="hud-mode-badge">
-                <span>🎧 LISTEN · {PLAY_DIFFICULTY_INFO[playDifficulty].label}</span>
-              </div>
-            ) : null}
-          </div>
-
           <div className="hud-right">
+            {/* Compact score ONLY when the run actually counts for a high score */}
+            {mode === 'arcade' &&
+              activeSong?.pack !== 'Practice' &&
+              !practice &&
+              !wasAssisted &&
+              tempo >= 0.99 &&
+              (handMode === 'both' || playDifficulty === 'easy') && (
+                <div className="hud-score-mini">
+                  <div className="score-mini-item">
+                    <span className="score-label">SCORE</span>
+                    <strong>{stats.score.toLocaleString()}</strong>
+                  </div>
+                  {stats.combo >= 3 && (
+                    <div className={`score-mini-item ${stats.combo >= 10 ? 'hot' : ''}`}>
+                      <span className="score-label">COMBO</span>
+                      <strong>
+                        {stats.combo >= 10 && <Flame size={13} />}
+                        {stats.combo}
+                      </strong>
+                    </div>
+                  )}
+                </div>
+              )}
+
             {mode !== 'freeplay' && (
               <>
                 <div className="segmented-control hand-ctrl hud-hand-ctrl">
@@ -951,7 +1003,7 @@ export function App() {
                 <button
                   className={`icon-btn hud-btn ${showPracticePanel ? 'active' : ''}`}
                   onClick={() => setShowPracticePanel((v) => !v)}
-                  title="Practice Controls"
+                  title="Display & Click"
                 >
                   <SlidersHorizontal size={22} />
                 </button>
@@ -1035,38 +1087,6 @@ export function App() {
 
             {showPracticePanel && (
               <div className="practice-popover">
-                <div className="popover-row">
-                  <label>
-                    Tempo · <strong>{Math.round(tempo * 100)}%</strong>
-                  </label>
-                  <input
-                    type="range"
-                    min={0.25}
-                    max={1.25}
-                    step={0.05}
-                    value={tempo}
-                    onChange={(e) => {
-                      const next = parseFloat(e.target.value);
-                      if (next < 0.99) setWasAssisted(true);
-                      setTempo(next);
-                    }}
-                  />
-                  <div className="quick-chips">
-                    {[0.5, 0.75, 1.0, 1.15].map((v) => (
-                      <button
-                        key={v}
-                        className={Math.abs(tempo - v) < 0.01 ? 'active' : ''}
-                        onClick={() => {
-                          if (v < 0.99) setWasAssisted(true);
-                          setTempo(v);
-                        }}
-                      >
-                        {Math.round(v * 100)}%
-                      </button>
-                    ))}
-                  </div>
-                </div>
-
                 <div className="popover-grid-btns">
                   <button
                     className={`pill-toggle ${settings.metronome ? 'active' : ''}`}
@@ -1090,8 +1110,6 @@ export function App() {
                   </button>
 
                   {(() => {
-                    // Always shows what you're seeing. Until tapped it follows the difficulty
-                    // (By Note on Easy, By Hand otherwise); after a tap it keeps the player's choice.
                     const byNote = shouldUseRainbow(settings.noteColorMode, playDifficulty, mode);
                     return (
                       <button
@@ -1108,6 +1126,90 @@ export function App() {
 
             {completionModal && activeSong && (
               <div className="modal-backdrop">
+                {mode === 'wait' ? (
+                  <div className="modal-card results-card wait-done-card">
+                    <div className="wait-done-icon">
+                      <CheckCircle2 size={42} />
+                    </div>
+                    <h2>{activeSong.title}</h2>
+                    <p className="results-player">
+                      Notes Learned · {PLAY_DIFFICULTY_INFO[playDifficulty].label}
+                    </p>
+
+                    {completionModal.sections.length > 1 &&
+                      (() => {
+                        const secs = completionModal.sections;
+                        const stickiest = secs
+                          .filter((r) => r.notes >= 3)
+                          .reduce<SectionResult | null>(
+                            (w, r) => (!w || r.accuracy < w.accuracy ? r : w),
+                            null
+                          );
+                        const practise = (r: SectionResult) => {
+                          setCompletionModal(null);
+                          handlePlaySong(activeSong, 'wait', { ...r.section, index: r.index });
+                        };
+                        return (
+                          <div className="results-sections">
+                            <div className="results-section-strip">
+                              {secs.map((r) => (
+                                <button
+                                  key={r.index}
+                                  className={`section-block grade-${r.grade}`}
+                                  style={{ flexGrow: r.section.end - r.section.start }}
+                                  onClick={() => practise(r)}
+                                  aria-label={`Section ${r.index + 1}`}
+                                  title={
+                                    r.grade === 'good'
+                                      ? `Section ${r.index + 1}: smooth`
+                                      : `Section ${r.index + 1}: tap to loop`
+                                  }
+                                >
+                                  {r.index + 1}
+                                </button>
+                              ))}
+                            </div>
+                            {stickiest && stickiest.grade !== 'good' && (
+                              <button
+                                className="btn-secondary results-retry"
+                                onClick={() => practise(stickiest)}
+                              >
+                                <RotateCcw size={14} /> Loop section {stickiest.index + 1}
+                              </button>
+                            )}
+                          </div>
+                        );
+                      })()}
+
+                    <div className="results-actions wait-done-actions">
+                      <button
+                        className="btn-primary"
+                        onClick={() => {
+                          setCompletionModal(null);
+                          handlePlaySong(activeSong, 'arcade', null, 0.5);
+                        }}
+                      >
+                        <Play size={15} fill="currentColor" /> Play at 50%
+                      </button>
+                      <button
+                        className="btn-secondary"
+                        onClick={() => {
+                          setCompletionModal(null);
+                          setWasAssisted(false);
+                          setSeekTrigger(null);
+                          setCurrentTime(0);
+                          setIsPlaying(true);
+                          setRestartSeq((s) => s + 1);
+                        }}
+                      >
+                        <RotateCcw size={15} /> Wait Again
+                      </button>
+                      <button className="btn-secondary" onClick={handleBackToLibrary}>
+                        Songs
+                      </button>
+                    </div>
+                  </div>
+                ) : (
                 <div className="modal-card results-card">
                   {completionModal.isNewRecord && (
                     <div className="record-ribbon">
@@ -1260,6 +1362,7 @@ export function App() {
                     </button>
                   </div>
                 </div>
+                )}
               </div>
             )}
           </div>

@@ -84,8 +84,8 @@ interface PianoHighwayProps {
   settings: AppSettings;
   onTimeUpdate: (time: number, duration: number, waiting: boolean) => void;
   onStatsUpdate: (stats: GameStats) => void;
-  /** results: each judged note's time and judgment (for colouring sections on the end screen) */
-  onSongComplete: (stats: GameStats, results: { time: number; judgment: string }[]) => void;
+  /** results: each judged note's time, judgment, and Wait-mode pause seconds */
+  onSongComplete: (stats: GameStats, results: { time: number; judgment: string; waitSec?: number }[]) => void;
   onMidiActivity?: (info: { noteName: string; velocity: number; sustain: boolean }) => void;
 }
 
@@ -345,6 +345,7 @@ export const PianoHighway: React.FC<PianoHighwayProps> = React.memo(({
   const activeKeysRef = useRef<Map<number, { velocity: number; pressedAt: number; hand?: 'left' | 'right' }>>(new Map());
   const waitHitIdsRef = useRef<Set<string>>(new Set());
   const waitingMidisRef = useRef<Set<number>>(new Set());
+  const noteWaitSecRef = useRef<Map<string, number>>(new Map());
   const isWaitingRef = useRef<boolean>(false);
   const completedRef = useRef<boolean>(false);
   // Reactive backing (Guitar Hero-style): stays on while hitting notes, mutes after a miss until next hit
@@ -370,6 +371,7 @@ export const PianoHighway: React.FC<PianoHighwayProps> = React.memo(({
   const layoutCacheRef = useRef<{
     notesRef: NoteEvent[] | null;
     mode: GameMode | null;
+    handMode: HandMode | null;
     rangeSetting: AppSettings['keyboardRange'] | null;
     cssW: number;
     layout: KeyRect[];
@@ -377,6 +379,7 @@ export const PianoHighway: React.FC<PianoHighwayProps> = React.memo(({
   }>({
     notesRef: null,
     mode: null,
+    handMode: null,
     rangeSetting: null,
     cssW: 0,
     layout: [],
@@ -431,6 +434,7 @@ export const PianoHighway: React.FC<PianoHighwayProps> = React.memo(({
     isWaitingRef.current = false;
     waitingMidisRef.current.clear();
     waitHitIdsRef.current.clear();
+    noteWaitSecRef.current.clear();
     activeHoldsRef.current.clear();
     demoLitKeysRef.current.clear();
     lastBeatIndexRef.current = -999;
@@ -527,6 +531,7 @@ export const PianoHighway: React.FC<PianoHighwayProps> = React.memo(({
     isWaitingRef.current = false;
     waitingMidisRef.current.clear();
     waitHitIdsRef.current.clear();
+    noteWaitSecRef.current.clear();
     activeHoldsRef.current.clear();
     demoLitKeysRef.current.clear();
     lastBeatIndexRef.current = -999;
@@ -958,16 +963,19 @@ export const PianoHighway: React.FC<PianoHighwayProps> = React.memo(({
       const strikeY = cssH - pianoH;
       keyboardTopYRef.current = strikeY;
 
-      // Reuse cached keyboard layout unless song notes, mode, range setting, or width changed
+      // Reuse cached keyboard layout unless song notes, mode, handMode, range setting, or width changed
       const cache = layoutCacheRef.current;
       if (
         cache.notesRef !== notes ||
         cache.mode !== curMode ||
+        cache.handMode !== hm ||
         cache.rangeSetting !== curSettings.keyboardRange ||
         cache.cssW !== cssW
       ) {
+        const targetOnly = notes.filter((n) => isTargetNote(n, hm));
+        const visibleNotes = targetOnly.length > 0 ? targetOnly : notes.filter((n) => !n.backingOnly);
         const range = computeKeyboardRange(
-          curMode === 'freeplay' ? [] : notes.filter((n) => !n.backingOnly),
+          curMode === 'freeplay' ? [] : visibleNotes,
           curMode === 'freeplay' ? '88' : curSettings.keyboardRange
         );
         const built = buildKeyLayout(range.minMidi, range.maxMidi, cssW);
@@ -975,6 +983,7 @@ export const PianoHighway: React.FC<PianoHighwayProps> = React.memo(({
         for (const k of built) map.set(k.midi, k);
         cache.notesRef = notes;
         cache.mode = curMode;
+        cache.handMode = hm;
         cache.rangeSetting = curSettings.keyboardRange;
         cache.cssW = cssW;
         cache.layout = built;
@@ -1009,6 +1018,10 @@ export const PianoHighway: React.FC<PianoHighwayProps> = React.memo(({
             currentTimeRef.current = earliest.time;
             canAdvance = false;
             isWaitingRef.current = true;
+            noteWaitSecRef.current.set(
+              earliest.id,
+              (noteWaitSecRef.current.get(earliest.id) ?? 0) + dt
+            );
             for (const n of notes) {
               if (!isTargetNote(n, hm)) continue;
               const st = noteStatesRef.current.get(n.id);
@@ -1224,12 +1237,14 @@ export const PianoHighway: React.FC<PianoHighwayProps> = React.memo(({
           // Song completion check (section practice never completes: it loops, and never scores)
           if (!pr && currentTimeRef.current >= curSong.duration + 1.1) {
             completedRef.current = true;
-            const results: { time: number; judgment: string }[] = [];
+            const results: { time: number; judgment: string; waitSec?: number }[] = [];
             for (const n of notes) {
               if (!isTargetNote(n, hm)) continue;
               const st = noteStatesRef.current.get(n.id);
-              if (st?.judgment) results.push({ time: n.time, judgment: st.judgment });
-              else if (st?.status === 'missed') results.push({ time: n.time, judgment: 'miss' });
+              const waitSec = noteWaitSecRef.current.get(n.id) ?? 0;
+              if (st?.judgment) results.push({ time: n.time, judgment: st.judgment, waitSec });
+              else if (st?.status === 'missed') results.push({ time: n.time, judgment: 'miss', waitSec });
+              else if (curMode === 'wait') results.push({ time: n.time, judgment: 'perfect', waitSec });
             }
             propsRef.current.onSongComplete({ ...statsRef.current }, results);
           }
@@ -1401,6 +1416,7 @@ export const PianoHighway: React.FC<PianoHighwayProps> = React.memo(({
 
             const st = noteStatesRef.current.get(n.id);
             const target = isTargetNote(n, hm);
+            if (!target) continue; // Don't draw ghostly other-hand notes (they still play softly as backing audio)
 
             const bottomY = strikeY - (n.time - tNow) * pxPerSec;
             // Shortest notes are drawn at least 22px tall (was 16) so they read as bars, not dots
