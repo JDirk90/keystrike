@@ -132,7 +132,7 @@ export function App() {
   const [activeInstrument, setActiveInstrument] = useState<InstrumentId>('piano');
 
   // Navigation & library state
-  const [view, setView] = useState<'library' | 'play'>('library');
+  const [view, setView] = useState<'welcome' | 'library' | 'play'>('welcome');
   const [groupBy, setGroupBy] = useState<'tier' | 'pack'>('tier');
   const [selectedSongId, setSelectedSongId] = useState<string | null>(null);
   const [toast, setToast] = useState<{ ok: boolean; text: string } | null>(null);
@@ -167,6 +167,7 @@ export function App() {
   // Modals & drawers
   const [showMidiModal, setShowMidiModal] = useState(false);
   const [showProfileModal, setShowProfileModal] = useState(false);
+  const [profileModalCreate, setProfileModalCreate] = useState(false);
   const [showSoundModal, setShowSoundModal] = useState(false);
   const [showPracticeModal, setShowPracticeModal] = useState(false);
   const [showPracticePanel, setShowPracticePanel] = useState(false);
@@ -576,6 +577,7 @@ export function App() {
   const handleSelectProfile = (id: string) => {
     setActiveProfileId(id);
     saveActiveProfileId(id);
+    setSelectedSongId(null);
     const chosen = profiles.find((p) => p.id === id);
     if (chosen) {
       setPlayDifficulty(chosen.preferredDifficulty ?? 'medium');
@@ -605,6 +607,7 @@ export function App() {
     if (isNew) {
       setProfiles((prev) => [...prev, profile]);
       handleSelectProfile(profile.id);
+      if (view === 'welcome') setView('library');
     } else {
       setProfiles((prev) => prev.map((p) => (p.id === profile.id ? profile : p)));
     }
@@ -754,7 +757,76 @@ export function App() {
         onChange={(e) => handleFiles(e.target.files)}
       />
 
-      {view === 'library' ? (
+      {view === 'welcome' ? (
+        <div className="welcome-screen">
+          <div className="welcome-top-actions">
+            <button
+              className={`action-chip ${isHardwareConnected ? 'midi-live' : ''}`}
+              onClick={() => setShowMidiModal(true)}
+              title="MIDI Connection"
+            >
+              <span className={`status-dot ${isHardwareConnected ? 'on' : ''}`} />
+              <span>{isHardwareConnected ? 'Connected' : 'MIDI'}</span>
+            </button>
+            <button
+              className="icon-btn"
+              onClick={() =>
+                updateSettings({ theme: settings.theme === 'neon' ? 'studio' : 'neon' })
+              }
+              title={settings.theme === 'neon' ? 'Zine Light' : 'Phantom Dark'}
+            >
+              {settings.theme === 'neon' ? <Sun size={16} /> : <Moon size={16} />}
+            </button>
+          </div>
+
+          <div className="welcome-center">
+            <div className="brand-slash welcome-brand">
+              <Piano size={28} />
+              <h1 className="brand-wordmark">KeyStrike</h1>
+            </div>
+            <h2 className="welcome-heading">Who&apos;s Playing?</h2>
+
+            <div className="welcome-profile-grid">
+              {profiles.map((p) => (
+                <button
+                  key={p.id}
+                  className="welcome-profile-card"
+                  style={{ '--profile-color': p.color } as React.CSSProperties}
+                  onClick={() => {
+                    audioSynth.unlock();
+                    handleSelectProfile(p.id);
+                    setView('library');
+                  }}
+                >
+                  <span className="welcome-avatar" style={{ background: p.color }}>
+                    {p.avatar}
+                  </span>
+                  <strong className="welcome-name">
+                    {p.name}
+                    {p.littleHands ? ' ✋' : ''}
+                  </strong>
+                  <span className="welcome-meta">
+                    {PLAY_DIFFICULTY_INFO[p.preferredDifficulty ?? 'medium'].label}
+                  </span>
+                </button>
+              ))}
+
+              <button
+                className="welcome-profile-card welcome-add-card"
+                onClick={() => {
+                  setProfileModalCreate(true);
+                  setShowProfileModal(true);
+                }}
+              >
+                <span className="welcome-avatar welcome-add-avatar">
+                  <Plus size={34} />
+                </span>
+                <strong className="welcome-name">New Player</strong>
+              </button>
+            </div>
+          </div>
+        </div>
+      ) : view === 'library' ? (
         <header className="top-nav">
           <div className="top-nav-left">
             <div className="brand-slash">
@@ -796,7 +868,10 @@ export function App() {
             {activeProfile && (
               <button
                 className="action-chip"
-                onClick={() => setShowProfileModal(true)}
+                onClick={() => {
+                  setProfileModalCreate(false);
+                  setShowProfileModal(true);
+                }}
                 title="Switch or Customize Player"
               >
                 <span className="mini-avatar" style={{ background: activeProfile.color }}>
@@ -1038,6 +1113,7 @@ export function App() {
         </div>
       )}
 
+      {view !== 'welcome' && (
       <main className="main-area">
         {view === 'library' ? (
           <LibraryView
@@ -1056,6 +1132,7 @@ export function App() {
             onDismissToast={() => setToast(null)}
             onChangePlayDifficulty={handleChangePlayDifficulty}
             onPlaySong={handlePlaySong}
+            onOpenPractice={() => setShowPracticeModal(true)}
             onDropFiles={handleFiles}
             onTriggerImport={() => fileInputRef.current?.click()}
             onSyncPc={import.meta.env.DEV ? handleSyncFromPc : undefined}
@@ -1368,6 +1445,7 @@ export function App() {
           </div>
         )}
       </main>
+      )}
 
       {showMidiModal && (
         <MidiModal
@@ -1403,10 +1481,14 @@ export function App() {
           profiles={profiles}
           activeProfileId={activeProfile.id}
           isAdmin={isAdmin}
+          startCreating={profileModalCreate}
           onSelect={handleSelectProfile}
           onSaveProfile={handleSaveProfile}
           onDelete={handleDeleteProfile}
-          onClose={() => setShowProfileModal(false)}
+          onClose={() => {
+            setShowProfileModal(false);
+            setProfileModalCreate(false);
+          }}
         />
       )}
     </div>

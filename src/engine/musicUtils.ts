@@ -70,17 +70,17 @@ export function computeKeyboardRange(
   if (isBlackKey(lo) && lo > FULL_PIANO_MIN) lo -= 1;
   if (isBlackKey(hi) && hi < FULL_PIANO_MAX) hi += 1;
 
-  // Keep super-easy tiny songs (e.g. 5-note melodies) at least 1 octave wide (C-to-C when it fits)
-  if (hi - lo < 12) {
+  // Keep super-easy tiny songs at least 2 octaves wide (C-to-C when it fits) so orientation stays clear
+  if (hi - lo < 24) {
     const cBelow = Math.floor(lo / 12) * 12;
-    const cAbove = cBelow + 12;
+    const cAbove = cBelow + 24;
     if (cBelow >= FULL_PIANO_MIN && cAbove <= FULL_PIANO_MAX && lo >= cBelow && hi <= cAbove) {
       lo = cBelow;
       hi = cAbove;
     } else {
-      while (hi - lo < 12) {
+      while (hi - lo < 24) {
         if (lo > FULL_PIANO_MIN) lo -= 1;
-        if (hi - lo < 12 && hi < FULL_PIANO_MAX) hi += 1;
+        if (hi - lo < 24 && hi < FULL_PIANO_MAX) hi += 1;
         if (lo <= FULL_PIANO_MIN && hi >= FULL_PIANO_MAX) break;
       }
       if (isBlackKey(lo) && lo > FULL_PIANO_MIN) lo -= 1;
@@ -159,4 +159,28 @@ export function cleanMidiDeviceName(raw: string): string {
     }
   }
   return out.join(' ') || 'Piano';
+}
+
+/**
+ * Automatic in-game loudness leveling: measures a song's 75th-percentile note
+ * velocity and returns a single multiplier so loud 94% tracks and quiet 9–35%
+ * tracks play at the same comfortable medium volume while keeping each song's
+ * own soft-vs-loud musical expression.
+ */
+export function computeSongVolumeGain(notes: NoteEvent[]): number {
+  if (notes.length === 0) return 1;
+  const vels: number[] = [];
+  for (const n of notes) {
+    if (n.velocity > 0.01) vels.push(n.velocity);
+  }
+  if (vels.length === 0) return 1;
+  vels.sort((a, b) => a - b);
+  const p75 = vels[Math.min(vels.length - 1, Math.floor(vels.length * 0.75))];
+  const target = 0.62;
+  return Math.max(0.52, Math.min(6.0, target / Math.max(0.08, p75)));
+}
+
+/** Applies song-level volume leveling with a gentle ceiling so loud spikes never blast. */
+export function levelNoteVelocity(rawVelocity: number, songGain: number, roleScale = 1): number {
+  return Math.min(0.84, Math.max(0.14, rawVelocity * songGain * roleScale));
 }

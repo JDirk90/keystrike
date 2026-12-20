@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useRef, useState } from 'react';
 import { Check, Pencil, Plus, Trash2, Users, X } from 'lucide-react';
 import type { PlayerProfile, SparkStyle } from '../types';
 import {
@@ -11,6 +11,7 @@ interface ProfileModalProps {
   profiles: PlayerProfile[];
   activeProfileId: string;
   isAdmin: boolean;
+  startCreating?: boolean;
   onSelect: (id: string) => void;
   onSaveProfile: (profile: PlayerProfile, isNew: boolean) => void;
   onDelete: (id: string) => void;
@@ -21,18 +22,25 @@ export const ProfileModal: React.FC<ProfileModalProps> = ({
   profiles,
   activeProfileId,
   isAdmin,
+  startCreating = false,
   onSelect,
   onSaveProfile,
   onDelete,
   onClose,
 }) => {
   const [editingId, setEditingId] = useState<string | null>(null);
-  const [showEditor, setShowEditor] = useState(false);
+  const [showEditor, setShowEditor] = useState(startCreating);
+  const nameInputRef = useRef<HTMLInputElement | null>(null);
+  const blurName = () => nameInputRef.current?.blur();
 
   const [name, setName] = useState('');
-  const [avatar, setAvatar] = useState(PROFILE_AVATARS[12]); // 🦊
-  const [color, setColor] = useState(PROFILE_COLORS[0]);
-  const [sparkStyle, setSparkStyle] = useState<SparkStyle>('stars');
+  const [avatar, setAvatar] = useState(
+    PROFILE_AVATARS[(profiles.length * 3 + 12) % PROFILE_AVATARS.length]
+  );
+  const [color, setColor] = useState(PROFILE_COLORS[profiles.length % PROFILE_COLORS.length]);
+  const [sparkStyle, setSparkStyle] = useState<SparkStyle>(
+    SPARK_STYLE_OPTIONS[(profiles.length + 1) % SPARK_STYLE_OPTIONS.length].id
+  );
   const [littleHands, setLittleHands] = useState(false);
 
   const openCreate = () => {
@@ -89,7 +97,11 @@ export const ProfileModal: React.FC<ProfileModalProps> = ({
         true
       );
     }
-    setShowEditor(false);
+    if (startCreating) {
+      onClose();
+    } else {
+      setShowEditor(false);
+    }
   };
 
   const selectedSpark = SPARK_STYLE_OPTIONS.find((s) => s.id === sparkStyle);
@@ -192,12 +204,19 @@ export const ProfileModal: React.FC<ProfileModalProps> = ({
               </div>
 
               <input
+                ref={nameInputRef}
                 type="text"
                 placeholder="Player name"
                 value={name}
                 maxLength={20}
-                autoFocus
+                enterKeyHint="done"
                 onChange={(e) => setName(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter') {
+                    e.preventDefault();
+                    e.currentTarget.blur();
+                  }
+                }}
                 className="text-input"
               />
 
@@ -210,7 +229,10 @@ export const ProfileModal: React.FC<ProfileModalProps> = ({
                       type="button"
                       key={em}
                       className={`emoji-btn ${avatar === em ? 'selected' : ''}`}
-                      onClick={() => setAvatar(em)}
+                      onClick={() => {
+                        blurName();
+                        setAvatar(em);
+                      }}
                     >
                       {em}
                     </button>
@@ -228,7 +250,10 @@ export const ProfileModal: React.FC<ProfileModalProps> = ({
                       key={c}
                       className={`color-dot ${color === c ? 'selected' : ''}`}
                       style={{ background: c }}
-                      onClick={() => setColor(c)}
+                      onClick={() => {
+                        blurName();
+                        setColor(c);
+                      }}
                       aria-label={c}
                     />
                   ))}
@@ -244,7 +269,10 @@ export const ProfileModal: React.FC<ProfileModalProps> = ({
                       type="button"
                       key={sp.id}
                       className={`spark-btn ${sparkStyle === sp.id ? 'selected' : ''}`}
-                      onClick={() => setSparkStyle(sp.id)}
+                      onClick={() => {
+                        blurName();
+                        setSparkStyle(sp.id);
+                      }}
                     >
                       <span className="spark-btn-icon">{sp.icon}</span>
                       <span>{sp.label}</span>
@@ -259,7 +287,10 @@ export const ProfileModal: React.FC<ProfileModalProps> = ({
                 <input
                   type="checkbox"
                   checked={littleHands}
-                  onChange={(e) => setLittleHands(e.target.checked)}
+                  onChange={(e) => {
+                    blurName();
+                    setLittleHands(e.target.checked);
+                  }}
                 />
               </label>
 
@@ -267,7 +298,11 @@ export const ProfileModal: React.FC<ProfileModalProps> = ({
                 <button
                   type="button"
                   className="btn-secondary"
-                  onClick={() => setShowEditor(false)}
+                  onClick={() => {
+                    blurName();
+                    if (startCreating) onClose();
+                    else setShowEditor(false);
+                  }}
                 >
                   Back
                 </button>

@@ -13,6 +13,8 @@ import type {
 import {
   buildKeyLayout,
   computeKeyboardRange,
+  computeSongVolumeGain,
+  levelNoteVelocity,
   midiToName,
   midiToShortName,
   type KeyRect,
@@ -296,11 +298,15 @@ export const PianoHighway: React.FC<PianoHighwayProps> = React.memo(({
   // songs and hides misleading horizontal lines on free rubato piano covers).
   const beatGrid = React.useMemo(() => (song ? computeBeatGrid(song) : null), [song]);
 
+  // Automatic loudness leveling so blasting 94% tracks and quiet 9-35% tracks play at the same level
+  const songGain = React.useMemo(() => (song ? computeSongVolumeGain(song.notes) : 1), [song]);
+
   // Mutable simulation refs for zero-jank 60/120fps loop
   const propsRef = useRef({
     song,
     activeNotes,
     beatGrid,
+    songGain,
     mode,
     handMode,
     playDifficulty,
@@ -322,6 +328,7 @@ export const PianoHighway: React.FC<PianoHighwayProps> = React.memo(({
     song,
     activeNotes,
     beatGrid,
+    songGain,
     mode,
     handMode,
     playDifficulty,
@@ -1091,6 +1098,7 @@ export const PianoHighway: React.FC<PianoHighwayProps> = React.memo(({
           const rolandCh = curSettings.rolandMidiChannel ?? 4;
 
           if (curMode === 'listen') {
+            const gain = propsRef.current.songGain;
             for (let i = scanIdx; i < notes.length; i++) {
               const n = notes[i];
               if (n.time > currentTimeRef.current + 0.02) break;
@@ -1102,9 +1110,9 @@ export const PianoHighway: React.FC<PianoHighwayProps> = React.memo(({
                 st.status = 'hit';
                 const durSec = Math.max(0.09, (n.soundDuration ?? n.duration) / curTempo); // full ringing length
                 if (usePianoSpeakers) {
-                  midiInput.playOutputNote(n.midi, n.velocity * 0.92, durSec, rolandCh);
+                  midiInput.playOutputNote(n.midi, levelNoteVelocity(n.velocity, gain, 0.94), durSec, rolandCh);
                 } else {
-                  audioSynth.noteOn(n.midi, n.velocity * 0.9, 'backing', durSec);
+                  audioSynth.noteOn(n.midi, levelNoteVelocity(n.velocity, gain, 0.92), 'backing', durSec);
                 }
                 const prevDemo = demoLitKeysRef.current.get(n.midi);
                 demoLitKeysRef.current.set(n.midi, {
@@ -1118,8 +1126,9 @@ export const PianoHighway: React.FC<PianoHighwayProps> = React.memo(({
           // Backing automatic playback (in Listen, ALWAYS play the full song at natural balance so
           // trimmed wide chords and simplified notes sound natural; while playing, respect Fill In Extra Notes)
           if (curMode === 'listen' || curSettings.backingHandAudio) {
-            const backingPianoVel = curMode === 'listen' ? 0.88 : 0.62;
-            const backingTabletVel = curMode === 'listen' ? 0.84 : 0.55;
+            const gain = propsRef.current.songGain;
+            const backingPianoVel = curMode === 'listen' ? 0.9 : 0.66;
+            const backingTabletVel = curMode === 'listen' ? 0.86 : 0.58;
             for (let i = scanIdx; i < notes.length; i++) {
               const n = notes[i];
               if (n.time > currentTimeRef.current + 0.02) break;
@@ -1132,9 +1141,9 @@ export const PianoHighway: React.FC<PianoHighwayProps> = React.memo(({
                 if (curMode !== 'listen' && !backingActiveRef.current) continue;
                 const durSec = Math.max(0.09, (n.soundDuration ?? n.duration) / curTempo); // full ringing length
                 if (usePianoSpeakers) {
-                  midiInput.playOutputNote(n.midi, n.velocity * backingPianoVel, durSec, rolandCh);
+                  midiInput.playOutputNote(n.midi, levelNoteVelocity(n.velocity, gain, backingPianoVel), durSec, rolandCh);
                 } else {
-                  audioSynth.noteOn(n.midi, n.velocity * backingTabletVel, 'backing', durSec);
+                  audioSynth.noteOn(n.midi, levelNoteVelocity(n.velocity, gain, backingTabletVel), 'backing', durSec);
                 }
               }
             }

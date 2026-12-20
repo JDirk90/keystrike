@@ -11,6 +11,7 @@ import {
   Search,
   Settings2,
   Star,
+  Target,
   Trash2,
   X,
   Zap,
@@ -58,6 +59,7 @@ interface LibraryViewProps {
   onChangePlayDifficulty: (diff: PlayDifficulty) => void;
   /** section: practise just that section (loops, never scored) */
   onPlaySong: (song: SongData, mode: GameMode, section?: PracticeSection | null) => void;
+  onOpenPractice: () => void;
   onDropFiles: (files: FileList) => void;
   onTriggerImport: () => void;
   onSyncPc?: () => void;
@@ -101,6 +103,7 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
   onDismissToast,
   onChangePlayDifficulty,
   onPlaySong,
+  onOpenPractice,
   onDropFiles,
   onTriggerImport,
   onSyncPc,
@@ -132,14 +135,10 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
     });
   }, [songs, searchQuery]);
 
-  // Keep a valid selected song at all times
+  // Clear selection only if the currently selected song disappeared from the filtered list
   useEffect(() => {
-    if (filteredSongs.length === 0) {
-      if (selectedId !== null) onSelectSong(null);
-      return;
-    }
-    if (!selectedId || !filteredSongs.some((s) => s.id === selectedId)) {
-      onSelectSong(filteredSongs[0].id);
+    if (selectedId !== null && !filteredSongs.some((s) => s.id === selectedId)) {
+      onSelectSong(null);
       setShowOptions(false);
     }
   }, [filteredSongs, selectedId, onSelectSong]);
@@ -153,9 +152,29 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
   }, [selectedId]);
 
   const selectedSong = useMemo(
-    () => filteredSongs.find((s) => s.id === selectedId) ?? filteredSongs[0] ?? null,
+    () => (selectedId ? filteredSongs.find((s) => s.id === selectedId) ?? null : null),
     [filteredSongs, selectedId]
   );
+
+  // Up to 3 most recently played songs for the active player (for the "Jump Back In" panel)
+  const recentSongs = useMemo(() => {
+    const songById = new Map(songs.map((s) => [s.id, s]));
+    const mine = scores
+      .filter((sc) => sc.profileId === activeProfileId)
+      .sort((a, b) => b.date - a.date);
+    const seen = new Set<string>();
+    const out: SongData[] = [];
+    for (const sc of mine) {
+      if (seen.has(sc.songId)) continue;
+      const found = songById.get(sc.songId);
+      if (found) {
+        seen.add(sc.songId);
+        out.push(found);
+        if (out.length >= 3) break;
+      }
+    }
+    return out;
+  }, [scores, songs, activeProfileId]);
 
   // Active player's personal best per song (drives Setlist stars & Tier/Pack completion counters)
   const myBestBySong = useMemo(() => {
@@ -793,7 +812,63 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
             </div>
           </>
         ) : (
-          <div className="empty-state">Select a track</div>
+          <div className="jump-back-panel">
+            {(() => {
+              const activeProf = profileMap.get(activeProfileId);
+              return (
+                <div className="jump-back-header">
+                  {activeProf && (
+                    <span className="jump-back-avatar" style={{ background: activeProf.color }}>
+                      {activeProf.avatar}
+                    </span>
+                  )}
+                  <div>
+                    <h2 className="jump-back-title">
+                      {activeProf ? `Hi, ${activeProf.name}` : 'Ready to Play'}
+                    </h2>
+                    <p className="jump-back-sub">Pick a song on the left</p>
+                  </div>
+                </div>
+              );
+            })()}
+
+            {recentSongs.length > 0 && (
+              <div className="jump-back-section">
+                <span className="spotlight-section-head">Jump Back In</span>
+                <div className="jump-back-list">
+                  {recentSongs.map((song) => {
+                    const packMeta = getPackMeta(song.pack || 'Custom Songs');
+                    const best = myBestBySong.get(song.id);
+                    return (
+                      <button
+                        key={song.id}
+                        className="jump-back-card"
+                        style={packColorVar(packMeta.color)}
+                        onClick={() => onSelectSong(song.id)}
+                      >
+                        <span className="jump-back-icon">{packMeta.icon}</span>
+                        <div className="jump-back-meta">
+                          <strong>{song.title}</strong>
+                          <span>{displayArtist(song)}</span>
+                        </div>
+                        {best && (
+                          <span className="row-stars">
+                            {Array.from({ length: best.stars }).map((_, i) => (
+                              <Star key={i} size={13} fill="currentColor" />
+                            ))}
+                          </span>
+                        )}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
+
+            <button className="btn-secondary jump-back-practice" onClick={onOpenPractice}>
+              <Target size={16} /> Practice Warmups
+            </button>
+          </div>
         )}
       </aside>
     </div>

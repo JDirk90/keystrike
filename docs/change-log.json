@@ -3,6 +3,62 @@
   "intro": "What changed in each version, and why. Newest first. The Word copy is rebuilt from docs/change-log.json with: npm run docs",
   "entries": [
     {
+      "version": "v23",
+      "date": "2026-12-20",
+      "status": "Shipped: KeyStrike.apk rebuilt, deployed to Netlify, and pushed to GitHub.",
+      "sections": [
+        {
+          "heading": "Two-octave minimum keyboard width",
+          "what": [
+            "Raised the minimum visible keyboard width in computeKeyboardRange() from 1 octave (12 semitones) to 2 octaves (24 semitones) while keeping exact played-range fitting on wider songs."
+          ],
+          "why": [
+            "Zooming all the way into 1 octave on tiny songs made it harder to recognize hand position and landmarks on the piano."
+          ],
+          "notes": [
+            "To revert: change 24 back to 12 in src/engine/musicUtils.ts."
+          ]
+        },
+        {
+          "heading": "Who's Playing? launch screen & Jump Back In panel (no default song)",
+          "what": [
+            "Added a family-friendly 'Who's Playing?' launch screen showing big avatar cards for each player (plus a '+ New Player' card) so everyone picks their profile before entering the song list.",
+            "Removed the automatic fallback that pre-selected the first song in storage (e.g. Zelda's Lullaby). When no song is selected yet, the right side now shows a calm 'Jump Back In' panel with that player's last 3 played songs and a 'Practice Warmups' button."
+          ],
+          "why": [
+            "On a shared family tablet, landing straight in a random pre-selected song felt abrupt and made it easy to forget to switch players."
+          ],
+          "notes": [
+            "Switching players from the top-right avatar button also resets the right panel to that player's Jump Back In view."
+          ]
+        },
+        {
+          "heading": "Automatic in-game song volume leveling",
+          "what": [
+            "Added computeSongVolumeGain() and levelNoteVelocity() in src/engine/musicUtils.ts and wired them into PianoHighway.tsx for both Listen and Fill In Extra Notes playback (both piano speakers and tablet speakers).",
+            "Each song's 75th-percentile velocity is automatically leveled to a comfortable medium piano volume (~62%) while preserving each song's own soft-vs-loud dynamics and softly capping loud spikes (~84%)."
+          ],
+          "why": [
+            "Measuring all 139 library songs showed a 10x loudness spread: blasting tracks like Frog's Theme, Be Our Guest, and Blank Space sat at 94% on every note, Lost Woods spiked to 85%+, while quiet tracks like Married Life and Stardew Valley Overture sat at 24–39% and What It Sounds Like sat at 9%."
+          ],
+          "notes": [
+            "Works automatically on every existing and future song with no need to re-edit or re-import song files."
+          ]
+        },
+        {
+          "heading": "Profile editor tablet keyboard fixes",
+          "what": [
+            "Removed autoFocus from the player name input in ProfileModal.tsx so the Android on-screen keyboard no longer covers half the screen as soon as you open Create/Edit Player.",
+            "Added enterKeyHint='done' and an Enter key handler that dismisses the keyboard without accidentally submitting an unfinished profile, and tapping any avatar, color, hit effect, or Little Hands toggle also closes the keyboard."
+          ],
+          "why": [
+            "Jaden found it awkward to edit profiles on the tablet because the keyboard popped up immediately and got in the way of picking avatars and settings."
+          ],
+          "notes": []
+        }
+      ]
+    },
+    {
       "version": "v22",
       "date": "2026-12-19",
       "status": "Shipped: KeyStrike.apk rebuilt, deployed to Netlify, and pushed to GitHub.",
