@@ -1466,6 +1466,250 @@ body,
   align-self: flex-start;
 }
 
+/* ==========================================================================
+   DUET MODE — MODAL, MIX-AND-MATCH DIFFICULTY, HUD & RESULTS
+   ========================================================================== */
+.skew-tab.duet-active {
+  background: linear-gradient(90deg, var(--crimson) 0%, #0284c7 100%);
+  border-color: var(--ink);
+  color: #fff;
+}
+
+.duet-chip {
+  gap: 6px;
+}
+
+.duet-slots {
+  display: grid;
+  grid-template-columns: 1fr auto 1fr;
+  align-items: center;
+  gap: 10px;
+}
+
+.duet-slot {
+  padding: 12px;
+  background: var(--panel-alt);
+  border: 2px solid var(--border);
+  border-top: 4px solid var(--border);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.duet-slot.red { border-top-color: var(--crimson); }
+.duet-slot.blue { border-top-color: var(--cyan); }
+
+.duet-side-tag {
+  font-family: var(--font-display);
+  font-size: 0.74rem;
+  font-weight: 900;
+  letter-spacing: 0.08em;
+  color: var(--muted);
+}
+
+.duet-slot-player {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-family: var(--font-display);
+  font-size: 1.05rem;
+}
+
+.duet-swap-btn {
+  width: 38px;
+  height: 38px;
+}
+
+.duet-partner-grid {
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  gap: 8px;
+}
+
+.duet-partner-btn {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 12px;
+  background: var(--panel-alt);
+  border: 2px solid var(--border);
+  color: var(--ink);
+  text-align: left;
+  cursor: pointer;
+}
+
+.duet-partner-btn.selected {
+  border-color: var(--cyan);
+  box-shadow: 3px 3px 0 var(--cyan);
+}
+
+.duet-partner-meta {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.duet-partner-meta strong {
+  font-family: var(--font-display);
+  font-size: 1rem;
+  line-height: 1.1;
+}
+
+.duet-partner-meta span {
+  font-size: 0.74rem;
+  color: var(--muted);
+  font-weight: 700;
+}
+
+.duet-empty {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 12px;
+  padding: 12px 0;
+  text-align: center;
+  color: var(--muted);
+}
+
+/* Mix-and-match difficulty rows in Song Spotlight */
+.duet-diff-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.duet-diff-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 8px 12px;
+  background: var(--panel-alt);
+  border: 2px solid var(--border);
+  border-left: 5px solid var(--border);
+}
+
+.duet-diff-row.red { border-left-color: var(--crimson); }
+.duet-diff-row.blue { border-left-color: var(--cyan); }
+
+.duet-diff-who {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  font-family: var(--font-display);
+  font-size: 1.05rem;
+  font-weight: 900;
+  font-style: italic;
+  min-width: 120px;
+}
+
+.duet-dot {
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  flex-shrink: 0;
+}
+
+.duet-dot.red { background: var(--crimson); }
+.duet-dot.blue { background: var(--cyan); }
+
+.duet-diff-pills {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 5px;
+  flex: 1;
+}
+
+.duet-diff-btn {
+  height: 34px;
+  border: 2px solid var(--border);
+  background: var(--panel);
+  color: var(--muted);
+  font-family: var(--font-display);
+  font-size: 0.86rem;
+  font-weight: 900;
+  font-style: italic;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  cursor: pointer;
+}
+
+.duet-diff-btn.active.d-easy { background: #059669; border-color: #059669; color: #fff; }
+.duet-diff-btn.active.d-medium { background: #0284c7; border-color: #0284c7; color: #fff; }
+.duet-diff-btn.active.d-hard { background: #d97706; border-color: #d97706; color: #fff; }
+.duet-diff-btn.active.d-expert { background: #e60028; border-color: #e60028; color: #fff; }
+
+.duet-hud-scores .duet-red strong { color: var(--crimson-bright); }
+.duet-hud-scores .duet-blue strong { color: var(--cyan); }
+
+.duet-results-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 10px;
+}
+
+.duet-res-card {
+  padding: 12px;
+  background: var(--panel-alt);
+  border: 2px solid var(--border);
+  border-top: 4px solid var(--border);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  text-align: left;
+}
+
+.duet-res-card.red { border-top-color: var(--crimson); }
+.duet-res-card.blue { border-top-color: var(--cyan); }
+
+.duet-res-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.duet-res-head strong {
+  display: block;
+  font-family: var(--font-display);
+  font-size: 1.05rem;
+  line-height: 1.05;
+}
+
+.duet-res-head small {
+  font-size: 0.72rem;
+  font-weight: 700;
+  color: var(--muted);
+  text-transform: uppercase;
+}
+
+.duet-res-nums {
+  display: grid;
+  grid-template-columns: 1.3fr 1fr 0.85fr;
+  gap: 6px;
+}
+
+.duet-res-nums span {
+  display: flex;
+  flex-direction: column;
+}
+
+.duet-res-nums em {
+  font-style: normal;
+  font-family: var(--font-display);
+  font-size: 0.66rem;
+  font-weight: 800;
+  color: var(--muted);
+  letter-spacing: 0.08em;
+}
+
+.duet-res-nums strong {
+  font-family: var(--font-display);
+  font-size: 1.18rem;
+  font-weight: 900;
+  font-style: italic;
+  font-variant-numeric: tabular-nums;
+}
+
 .hud-right {
   display: flex;
   align-items: center;

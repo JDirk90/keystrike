@@ -120,6 +120,13 @@ export interface HighScoreEntry {
   playDifficulty?: PlayDifficulty;
   tempo: number; // e.g. 1.0
   littleHands?: boolean; // played with ✋ Little Hands on (shown next to the score)
+  /** Segregated Duet scoreboard fields (when true, only appears on the Duet leaderboard) */
+  isDuet?: boolean;
+  duetRightProfileId?: string;
+  duetLeftDifficulty?: PlayDifficulty;
+  duetRightDifficulty?: PlayDifficulty;
+  duetLeftScore?: number;
+  duetRightScore?: number;
   date: number;
 }
 
@@ -128,6 +135,22 @@ export interface MidiDeviceSummary {
   name: string;
   transport: 'usb' | 'bluetooth';
   connected: boolean;
+}
+
+export interface DuetHandStats {
+  hits: number;
+  misses: number;
+  combo: number;
+  maxCombo: number;
+  accuracy: number;
+  score: number;
+}
+
+export interface DuetConfig {
+  leftProfileId: string;
+  rightProfileId: string;
+  leftDifficulty: PlayDifficulty;
+  rightDifficulty: PlayDifficulty;
 }
 
 export interface GameStats {
@@ -152,6 +175,9 @@ export interface GameStats {
   timedHits?: number;
   short?: number; // held notes let go clearly before their end
   long?: number; // held notes held clearly past their end
+  // Per-player breakdown during Duet mode (Red = left, Blue = right)
+  leftStats?: DuetHandStats;
+  rightStats?: DuetHandStats;
 }
 
 export interface AppSettings {

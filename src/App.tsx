@@ -20,10 +20,12 @@ import {
   Sun,
   Target,
   Trophy,
+  Users,
   Zap,
 } from 'lucide-react';
 import type {
   AppSettings,
+  DuetConfig,
   GameMode,
   GameStats,
   HandMode,
@@ -74,6 +76,7 @@ import { MidiModal } from './components/MidiModal';
 import { ProfileModal } from './components/ProfileModal';
 import { SoundModal } from './components/SoundModal';
 import { PracticeModal } from './components/PracticeModal';
+import { DuetModal } from './components/DuetModal';
 import type { PracticeExercise } from './engine/practiceExercises';
 import { ProgressBar } from './components/ProgressBar';
 import {
@@ -170,6 +173,8 @@ export function App() {
   const [profileModalCreate, setProfileModalCreate] = useState(false);
   const [showSoundModal, setShowSoundModal] = useState(false);
   const [showPracticeModal, setShowPracticeModal] = useState(false);
+  const [showDuetModal, setShowDuetModal] = useState(false);
+  const [duet, setDuet] = useState<DuetConfig | null>(null);
   const [showPracticePanel, setShowPracticePanel] = useState(false);
 
   // MIDI devices & activity
@@ -217,7 +222,10 @@ export function App() {
       midiInput.connectUsbMidi().catch(() => undefined);
     }
 
-    return () => {
+    const duetLeftProfile = duet ? profileMap.get(duet.leftProfileId) : undefined;
+  const duetRightProfile = duet ? profileMap.get(duet.rightProfileId) : undefined;
+
+  return () => {
       unsubDevices();
       midiInput.disableComputerKeyboard();
     };
@@ -249,7 +257,10 @@ export function App() {
     };
     document.addEventListener('visibilitychange', onVisibility);
 
-    return () => {
+    const duetLeftProfile = duet ? profileMap.get(duet.leftProfileId) : undefined;
+  const duetRightProfile = duet ? profileMap.get(duet.rightProfileId) : undefined;
+
+  return () => {
       cancelled = true;
       document.removeEventListener('visibilitychange', onVisibility);
       wakeLock?.release().catch(() => undefined);
@@ -267,7 +278,10 @@ export function App() {
       }
     };
     window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
+    const duetLeftProfile = duet ? profileMap.get(duet.leftProfileId) : undefined;
+  const duetRightProfile = duet ? profileMap.get(duet.rightProfileId) : undefined;
+
+  return () => window.removeEventListener('keydown', onKey);
   }, [view, mode]);
 
   // Once you have imported your own song library, show only your songs (fallback to built-in starters if empty)
@@ -643,10 +657,10 @@ export function App() {
         activeSong.pack !== 'Practice' &&
         !wasAssisted &&
         tempo >= 0.99 &&
-        (handMode === 'both' || playDifficulty === 'easy') &&
+        (duet ? true : handMode === 'both' || playDifficulty === 'easy') &&
         finalStats.hitNotes > 0;
       const prevBest = scores
-        .filter((s) => s.songId === activeSong.id)
+        .filter((s) => s.songId === activeSong.id && Boolean(s.isDuet) === Boolean(duet))
         .reduce((max, s) => Math.max(max, s.score), 0);
       const isNewRecord = ranked && finalStats.score > prevBest && finalStats.score > 0;
 
@@ -654,7 +668,7 @@ export function App() {
         const entry: HighScoreEntry = {
           id: `score-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
           songId: activeSong.id,
-          profileId: activeProfile.id,
+          profileId: duet ? duet.leftProfileId : activeProfile.id,
           score: finalStats.score,
           accuracy: finalStats.accuracy,
           maxCombo: finalStats.maxCombo,
@@ -664,10 +678,16 @@ export function App() {
           good: finalStats.good,
           miss: finalStats.miss,
           mode,
-          handMode,
-          playDifficulty,
+          handMode: duet ? 'both' : handMode,
+          playDifficulty: duet ? undefined : playDifficulty,
           tempo,
-          littleHands: Boolean(activeProfile.littleHands) || undefined,
+          littleHands: duet ? undefined : Boolean(activeProfile.littleHands) || undefined,
+          isDuet: duet ? true : undefined,
+          duetRightProfileId: duet ? duet.rightProfileId : undefined,
+          duetLeftDifficulty: duet ? duet.leftDifficulty : undefined,
+          duetRightDifficulty: duet ? duet.rightDifficulty : undefined,
+          duetLeftScore: duet ? finalStats.leftStats?.score ?? 0 : undefined,
+          duetRightScore: duet ? finalStats.rightStats?.score ?? 0 : undefined,
           date: Date.now(),
         };
         await saveHighScore(entry);
@@ -687,7 +707,7 @@ export function App() {
           : [];
       setCompletionModal({ stats: finalStats, isNewRecord, ranked, sections: sectionResults });
     },
-    [activeSong, activeProfile, scores, mode, handMode, playDifficulty, tempo, wasAssisted]
+    [activeSong, activeProfile, scores, mode, handMode, playDifficulty, tempo, wasAssisted, duet]
   );
 
   // ---- Sections during play ----
@@ -745,6 +765,9 @@ export function App() {
 
   const isHardwareConnected = midiDevices.length > 0;
   const profileMap = useMemo(() => new Map(profiles.map((p) => [p.id, p])), [profiles]);
+
+  const duetLeftProfile = duet ? profileMap.get(duet.leftProfileId) : undefined;
+  const duetRightProfile = duet ? profileMap.get(duet.rightProfileId) : undefined;
 
   return (
     <div className="app-shell">
@@ -851,6 +874,14 @@ export function App() {
                   <Layers size={14} /> Packs
                 </span>
               </button>
+              <button
+                className={`skew-tab ${duet ? 'active duet-active' : ''}`}
+                onClick={() => setShowDuetModal(true)}
+              >
+                <span>
+                  <Users size={14} /> Duet
+                </span>
+              </button>
               <button className="skew-tab" onClick={() => setShowPracticeModal(true)}>
                 <span>
                   <Target size={14} /> Practice
@@ -865,7 +896,23 @@ export function App() {
           </div>
 
           <div className="nav-actions">
-            {activeProfile && (
+            {duet && duetLeftProfile && duetRightProfile ? (
+              <button
+                className="action-chip duet-chip"
+                onClick={() => setShowDuetModal(true)}
+                title="Duet Players (tap to swap or end)"
+              >
+                <span className="mini-avatar" style={{ background: duetLeftProfile.color }}>
+                  {duetLeftProfile.avatar}
+                </span>
+                <span className="mini-avatar" style={{ background: duetRightProfile.color }}>
+                  {duetRightProfile.avatar}
+                </span>
+                <span className="hide-sm">
+                  {duetLeftProfile.name} &amp; {duetRightProfile.name}
+                </span>
+              </button>
+            ) : activeProfile && (
               <button
                 className="action-chip"
                 onClick={() => {
@@ -928,8 +975,10 @@ export function App() {
                     ? `${INSTRUMENTS[activeInstrument].icon} Piano`
                     : `${INSTRUMENTS[activeInstrument].icon} ${INSTRUMENTS[activeInstrument].label} · Keys A–L`
                   : mode === 'listen'
-                    ? `🎧 Listen · ${PLAY_DIFFICULTY_INFO[playDifficulty].label}`
-                    : `${activeProfile?.avatar ?? ''} ${INSTRUMENTS[activeInstrument].icon} ${PLAY_DIFFICULTY_INFO[playDifficulty].label}${mode === 'wait' ? ' · Wait' : ''}`}
+                    ? `🎧 Listen · ${duet ? `Duet` : PLAY_DIFFICULTY_INFO[playDifficulty].label}`
+                    : duet && duetLeftProfile && duetRightProfile
+                      ? `🔴 ${duetLeftProfile.name} (${PLAY_DIFFICULTY_INFO[duet.leftDifficulty].short}) · 🔵 ${duetRightProfile.name} (${PLAY_DIFFICULTY_INFO[duet.rightDifficulty].short})${mode === 'wait' ? ' · Wait' : ''}`
+                      : `${activeProfile?.avatar ?? ''} ${INSTRUMENTS[activeInstrument].icon} ${PLAY_DIFFICULTY_INFO[playDifficulty].label}${mode === 'wait' ? ' · Wait' : ''}`}
               </span>
             </div>
           </div>
@@ -1022,8 +1071,21 @@ export function App() {
           </div>
 
           <div className="hud-right">
-            {/* Compact score ONLY when the run actually counts for a high score */}
-            {mode === 'arcade' &&
+            {/* Compact score ONLY when the run counts (or live Red/Blue % in Duet Play) */}
+            {duet && mode === 'arcade' && !practice && tempo >= 0.99 ? (
+              <div className="hud-score-mini duet-hud-scores">
+                <div className="score-mini-item duet-red">
+                  <span className="score-label">{duetLeftProfile?.name?.slice(0, 6) ?? 'RED'}</span>
+                  <strong>{stats.leftStats?.accuracy ?? 100}%</strong>
+                </div>
+                <div className="score-mini-item duet-blue">
+                  <span className="score-label">{duetRightProfile?.name?.slice(0, 6) ?? 'BLUE'}</span>
+                  <strong>{stats.rightStats?.accuracy ?? 100}%</strong>
+                </div>
+              </div>
+            ) : (
+              mode === 'arcade' &&
+              !duet &&
               activeSong?.pack !== 'Practice' &&
               !practice &&
               !wasAssisted &&
@@ -1044,10 +1106,12 @@ export function App() {
                     </div>
                   )}
                 </div>
-              )}
+              )
+            )}
 
             {mode !== 'freeplay' && (
               <>
+                {!duet && (
                 <div className="segmented-control hand-ctrl hud-hand-ctrl">
                   <button
                     className={handMode === 'left' ? 'active left' : ''}
@@ -1074,6 +1138,7 @@ export function App() {
                     R
                   </button>
                 </div>
+                )}
 
                 <button
                   className={`icon-btn hud-btn ${showPracticePanel ? 'active' : ''}`}
@@ -1126,6 +1191,16 @@ export function App() {
             selectedId={selectedSongId}
             onSelectSong={setSelectedSongId}
             playDifficulty={playDifficulty}
+            duet={duet}
+            onChangeDuetDifficulty={(side, diff) =>
+              setDuet((prev) =>
+                prev
+                  ? side === 'left'
+                    ? { ...prev, leftDifficulty: diff }
+                    : { ...prev, rightDifficulty: diff }
+                  : null
+              )
+            }
             instrumentOverrides={instrumentOverrides}
             onChangeSongInstrument={handleChangeSongInstrument}
             toast={toast}
@@ -1154,7 +1229,15 @@ export function App() {
               seekTrigger={seekTrigger}
               restartSeq={restartSeq}
               practiceRange={practice}
-              littleHands={Boolean(activeProfile?.littleHands)}
+              littleHands={
+                duet
+                  ? Boolean(duetLeftProfile?.littleHands)
+                  : Boolean(activeProfile?.littleHands)
+              }
+              rightLittleHands={duet ? Boolean(duetRightProfile?.littleHands) : undefined}
+              duetDifficulties={
+                duet ? { left: duet.leftDifficulty, right: duet.rightDifficulty } : null
+              }
               settings={settings}
               onTimeUpdate={handleTimeUpdate}
               onStatsUpdate={setStats}
@@ -1188,7 +1271,10 @@ export function App() {
 
                   {(() => {
                     const byNote = shouldUseRainbow(settings.noteColorMode, playDifficulty, mode);
-                    return (
+                    const duetLeftProfile = duet ? profileMap.get(duet.leftProfileId) : undefined;
+  const duetRightProfile = duet ? profileMap.get(duet.rightProfileId) : undefined;
+
+  return (
                       <button
                         className="pill-toggle"
                         onClick={() => updateSettings({ noteColorMode: byNote ? 'hands' : 'rainbow' })}
@@ -1210,7 +1296,9 @@ export function App() {
                     </div>
                     <h2>{activeSong.title}</h2>
                     <p className="results-player">
-                      Notes Learned · {PLAY_DIFFICULTY_INFO[playDifficulty].label}
+                      {duet && duetLeftProfile && duetRightProfile
+                        ? `Notes Learned Together · ${duetLeftProfile.avatar} ${duetLeftProfile.name} & ${duetRightProfile.avatar} ${duetRightProfile.name}`
+                        : `Notes Learned · ${PLAY_DIFFICULTY_INFO[playDifficulty].label}`}
                     </p>
 
                     {completionModal.sections.length > 1 &&
@@ -1226,7 +1314,10 @@ export function App() {
                           setCompletionModal(null);
                           handlePlaySong(activeSong, 'wait', { ...r.section, index: r.index });
                         };
-                        return (
+                        const duetLeftProfile = duet ? profileMap.get(duet.leftProfileId) : undefined;
+  const duetRightProfile = duet ? profileMap.get(duet.rightProfileId) : undefined;
+
+  return (
                           <div className="results-sections">
                             <div className="results-section-strip">
                               {secs.map((r) => (
@@ -1304,16 +1395,77 @@ export function App() {
                     ))}
                   </div>
                   <h2>{activeSong.title}</h2>
+                  {duet && duetLeftProfile && duetRightProfile ? (
+                    <>
+                      <p className="results-player">
+                        Duet Team · {duetLeftProfile.name} &amp; {duetRightProfile.name}
+                      </p>
+                      <div className="duet-results-grid">
+                        <div className="duet-res-card red">
+                          <div className="duet-res-head">
+                            <span className="mini-avatar" style={{ background: duetLeftProfile.color }}>
+                              {duetLeftProfile.avatar}
+                            </span>
+                            <div>
+                              <strong>{duetLeftProfile.name}</strong>
+                              <small>Red · {PLAY_DIFFICULTY_INFO[duet.leftDifficulty].label}</small>
+                            </div>
+                          </div>
+                          <div className="duet-res-nums">
+                            <span>
+                              <em>SCORE</em>
+                              <strong>{(completionModal.stats.leftStats?.score ?? 0).toLocaleString()}</strong>
+                            </span>
+                            <span>
+                              <em>ACC</em>
+                              <strong>{completionModal.stats.leftStats?.accuracy ?? 100}%</strong>
+                            </span>
+                            <span>
+                              <em>COMBO</em>
+                              <strong>{completionModal.stats.leftStats?.maxCombo ?? 0}</strong>
+                            </span>
+                          </div>
+                        </div>
+
+                        <div className="duet-res-card blue">
+                          <div className="duet-res-head">
+                            <span className="mini-avatar" style={{ background: duetRightProfile.color }}>
+                              {duetRightProfile.avatar}
+                            </span>
+                            <div>
+                              <strong>{duetRightProfile.name}</strong>
+                              <small>Blue · {PLAY_DIFFICULTY_INFO[duet.rightDifficulty].label}</small>
+                            </div>
+                          </div>
+                          <div className="duet-res-nums">
+                            <span>
+                              <em>SCORE</em>
+                              <strong>{(completionModal.stats.rightStats?.score ?? 0).toLocaleString()}</strong>
+                            </span>
+                            <span>
+                              <em>ACC</em>
+                              <strong>{completionModal.stats.rightStats?.accuracy ?? 100}%</strong>
+                            </span>
+                            <span>
+                              <em>COMBO</em>
+                              <strong>{completionModal.stats.rightStats?.maxCombo ?? 0}</strong>
+                            </span>
+                          </div>
+                        </div>
+                      </div>
+                    </>
+                  ) : (
                   <p className="results-player">
                     {activeProfile?.avatar} {activeProfile?.name} ·{' '}
                     {activeProfile?.littleHands ? '✋ ' : ''}
                     {PLAY_DIFFICULTY_INFO[playDifficulty].label}
                     {!completionModal.ranked && ' · Practice (Unranked)'}
                   </p>
+                  )}
 
                   <div className="results-metrics">
                     <div className="metric-tile">
-                      <span>SCORE</span>
+                      <span>{duet ? 'TEAM TOTAL' : 'SCORE'}</span>
                       <strong>{completionModal.stats.score.toLocaleString()}</strong>
                     </div>
                     <div className="metric-tile">
@@ -1346,7 +1498,10 @@ export function App() {
                         setCompletionModal(null);
                         handlePlaySong(activeSong, mode, { ...r.section, index: r.index });
                       };
-                      return (
+                      const duetLeftProfile = duet ? profileMap.get(duet.leftProfileId) : undefined;
+  const duetRightProfile = duet ? profileMap.get(duet.rightProfileId) : undefined;
+
+  return (
                         <div className="results-sections">
                           <div className="results-section-strip">
                             {secs.map((r) => (
@@ -1378,7 +1533,10 @@ export function App() {
                       const st = completionModal.stats;
                       const avgMs = (st.timingSumMs ?? 0) / Math.max(1, st.timedHits ?? 1);
                       const pos = Math.max(-1, Math.min(1, avgMs / 120)); // full scale = 120 ms either way
-                      return (
+                      const duetLeftProfile = duet ? profileMap.get(duet.leftProfileId) : undefined;
+  const duetRightProfile = duet ? profileMap.get(duet.rightProfileId) : undefined;
+
+  return (
                         <div className="timing-summary">
                           <div className="timing-meter" title={`${Math.round(avgMs)} ms`}>
                             <span>Early</span>
@@ -1398,19 +1556,28 @@ export function App() {
                       );
                     })()}
 
-                  {scores.filter((s) => s.songId === activeSong.id).length > 0 && (
+                  {scores.filter((s) => s.songId === activeSong.id && Boolean(s.isDuet) === Boolean(duet)).length > 0 && (
                     <div className="spotlight-lb">
                       {scores
-                        .filter((s) => s.songId === activeSong.id)
+                        .filter((s) => s.songId === activeSong.id && Boolean(s.isDuet) === Boolean(duet))
                         .slice(0, 3)
                         .map((sc, idx) => {
                           const p = profileMap.get(sc.profileId);
+                          const p2 = sc.duetRightProfileId ? profileMap.get(sc.duetRightProfileId) : undefined;
                           return (
                             <div key={sc.id} className="lb-row">
                               <span className="lb-rank">#{idx + 1}</span>
                               <span className="lb-name">
-                                {p?.avatar ?? '🎹'} {p?.name ?? 'Player'}
-                                {sc.littleHands ? ' ✋' : ''}
+                                {sc.isDuet ? (
+                                  <>
+                                    {p?.avatar ?? '🎹'} {p?.name ?? 'Red'} &amp; {p2?.avatar ?? '🎹'} {p2?.name ?? 'Blue'}
+                                  </>
+                                ) : (
+                                  <>
+                                    {p?.avatar ?? '🎹'} {p?.name ?? 'Player'}
+                                    {sc.littleHands ? ' ✋' : ''}
+                                  </>
+                                )}
                               </span>
                               <span className="lb-acc">{sc.accuracy}%</span>
                               <span className="lb-score">{sc.score.toLocaleString()}</span>
@@ -1473,6 +1640,33 @@ export function App() {
         <PracticeModal
           onStart={handleStartPractice}
           onClose={() => setShowPracticeModal(false)}
+        />
+      )}
+
+      {showDuetModal && activeProfile && (
+        <DuetModal
+          profiles={profiles}
+          activeProfileId={activeProfile.id}
+          duet={duet}
+          onStartDuet={(cfg) => setDuet(cfg)}
+          onSwapDuet={() =>
+            setDuet((prev) =>
+              prev
+                ? {
+                    leftProfileId: prev.rightProfileId,
+                    rightProfileId: prev.leftProfileId,
+                    leftDifficulty: prev.rightDifficulty,
+                    rightDifficulty: prev.leftDifficulty,
+                  }
+                : null
+            )
+          }
+          onEndDuet={() => setDuet(null)}
+          onCreateProfile={() => {
+            setProfileModalCreate(true);
+            setShowProfileModal(true);
+          }}
+          onClose={() => setShowDuetModal(false)}
         />
       )}
 

@@ -386,3 +386,62 @@ export function buildDifficultyNotes(
     backingOnly: !keptIds.has(n.id),
   }));
 }
+
+/**
+ * Generates a mix-and-match Duet chart where the Red (Left) player and Blue (Right)
+ * player can each choose their own difficulty independently.
+ * Unlike solo Easy (which drops the left hand), Duet Left Easy gives the Red player
+ * a gentle single-note bass line so beginners/kids on Red still have fun notes to play.
+ */
+export function buildDuetNotes(
+  notes: NoteEvent[],
+  leftDifficulty: PlayDifficulty,
+  rightDifficulty: PlayDifficulty,
+  tier = 5
+): NoteEvent[] {
+  if (notes.length === 0) return [];
+  const sorted = [...notes].sort((a, b) => a.time - b.time || a.midi - b.midi);
+
+  // Right hand: reuse the exact solo difficulty chart for right-hand notes
+  const rightChart = buildDifficultyNotes(sorted, rightDifficulty, tier);
+  const keptIds = new Set<string>();
+  for (const n of rightChart) {
+    if (n.hand === 'right' && !n.backingOnly) keptIds.add(n.id);
+  }
+
+  // Left hand: gentle bass line on Easy, otherwise reuse buildDifficultyNotes for left-hand notes
+  if (leftDifficulty === 'easy') {
+    const lhNotes = sorted.filter((n) => n.hand === 'left');
+    const lhGroups: NoteEvent[][] = [];
+    let i = 0;
+    while (i < lhNotes.length) {
+      const grp = [lhNotes[i]];
+      let j = i + 1;
+      while (j < lhNotes.length && lhNotes[j].time - lhNotes[i].time <= 0.045) {
+        grp.push(lhNotes[j]);
+        j++;
+      }
+      grp.sort((a, b) => a.midi - b.midi);
+      lhGroups.push(grp);
+      i = j;
+    }
+    const easyBassGap = tier <= 2 ? 0.5 : tier <= 4 ? 0.78 : tier <= 7 ? 0.98 : 1.15;
+    let lastBassTime = -1;
+    for (const grp of lhGroups) {
+      const root = grp[0];
+      if (lastBassTime >= 0 && root.time - lastBassTime < easyBassGap) continue;
+      keptIds.add(root.id);
+      lastBassTime = root.time;
+    }
+  } else {
+    const leftChart = buildDifficultyNotes(sorted, leftDifficulty, tier);
+    for (const n of leftChart) {
+      if (n.hand === 'left' && !n.backingOnly) keptIds.add(n.id);
+    }
+  }
+
+  return sorted.map((n) => ({
+    ...n,
+    backingOnly: !keptIds.has(n.id),
+  }));
+}

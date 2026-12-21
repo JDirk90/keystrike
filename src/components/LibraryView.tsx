@@ -17,6 +17,7 @@ import {
   Zap,
 } from 'lucide-react';
 import type {
+  DuetConfig,
   GameMode,
   HighScoreEntry,
   InstrumentId,
@@ -52,6 +53,8 @@ interface LibraryViewProps {
   selectedId: string | null;
   onSelectSong: (id: string | null) => void;
   playDifficulty: PlayDifficulty;
+  duet?: DuetConfig | null;
+  onChangeDuetDifficulty?: (side: 'left' | 'right', diff: PlayDifficulty) => void;
   instrumentOverrides: Record<string, InstrumentId>;
   onChangeSongInstrument: (songId: string, instrument: InstrumentId | 'auto') => void;
   toast: { ok: boolean; text: string } | null;
@@ -97,6 +100,8 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
   selectedId,
   onSelectSong,
   playDifficulty,
+  duet,
+  onChangeDuetDifficulty,
   instrumentOverrides,
   onChangeSongInstrument,
   toast,
@@ -176,15 +181,24 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
     return out;
   }, [scores, songs, activeProfileId]);
 
-  // Active player's personal best per song (drives Setlist stars & Tier/Pack completion counters)
+  // Active player's personal best per song (segregated: Solo scores in Solo, Duet pair scores in Duet)
   const myBestBySong = useMemo(() => {
     const map = new Map<string, HighScoreEntry>();
     for (const sc of scores) {
-      if (sc.profileId !== activeProfileId) continue;
+      if (duet) {
+        if (!sc.isDuet) continue;
+        const samePair =
+          (sc.profileId === duet.leftProfileId && sc.duetRightProfileId === duet.rightProfileId) ||
+          (sc.profileId === duet.rightProfileId && sc.duetRightProfileId === duet.leftProfileId);
+        if (!samePair) continue;
+      } else {
+        if (sc.isDuet) continue;
+        if (sc.profileId !== activeProfileId) continue;
+      }
       if (!map.has(sc.songId)) map.set(sc.songId, sc);
     }
     return map;
-  }, [scores, activeProfileId]);
+  }, [scores, activeProfileId, duet]);
 
   // Group 1: By Intensity Tier (1..10). Inside a tier, easiest to hardest by the song's hidden
   // difficulty score (the same score the tiers are cut from), then A–Z for ties. The pack still
@@ -358,8 +372,13 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
     ).length;
   }, [selectedSong, playDifficulty, profileMap, activeProfileId, sectionStart, sectionEnd]);
   const selectedScores = useMemo(
-    () => (selectedSong ? scores.filter((sc) => sc.songId === selectedSong.id).slice(0, 4) : []),
-    [scores, selectedSong]
+    () =>
+      selectedSong
+        ? scores
+            .filter((sc) => sc.songId === selectedSong.id && Boolean(sc.isDuet) === Boolean(duet))
+            .slice(0, 4)
+        : [],
+    [scores, selectedSong, duet]
   );
 
   return (
@@ -673,29 +692,79 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
                 </div>
               )}
 
-              {/* DIFFICULTY CARDS */}
-              <div className="diff-selector">
-                {DIFFICULTIES.map((d) => {
-                  const subMap: Record<PlayDifficulty, string> = {
-                    easy: '1 Hand · Melody',
-                    medium: '2 Hands · Light',
-                    hard: 'Full Chords',
-                    expert: 'All Notes',
-                  };
+              {/* DIFFICULTY CARDS (Solo or Mix-and-Match Duet) */}
+              {duet && onChangeDuetDifficulty ? (
+                (() => {
+                  const leftP = profileMap.get(duet.leftProfileId);
+                  const rightP = profileMap.get(duet.rightProfileId);
                   return (
-                    <button
-                      key={d}
-                      className={`diff-btn d-${d} ${playDifficulty === d ? 'active' : ''}`}
-                      onClick={() => onChangePlayDifficulty(d)}
-                    >
-                      <span className="diff-btn-inner">
-                        <strong>{PLAY_DIFFICULTY_INFO[d].label}</strong>
-                        <small>{subMap[d]}</small>
-                      </span>
-                    </button>
+                    <div className="duet-diff-stack">
+                      <div className="duet-diff-row red">
+                        <div className="duet-diff-who">
+                          <span className="duet-dot red" />
+                          <span>{leftP?.avatar ?? '🎹'}</span>
+                          <strong>{leftP?.name ?? 'Red'}</strong>
+                          {leftP?.littleHands && <span title="Little Hands">✋</span>}
+                        </div>
+                        <div className="duet-diff-pills">
+                          {DIFFICULTIES.map((d) => (
+                            <button
+                              key={d}
+                              className={`duet-diff-btn d-${d} ${duet.leftDifficulty === d ? 'active' : ''}`}
+                              onClick={() => onChangeDuetDifficulty('left', d)}
+                            >
+                              {PLAY_DIFFICULTY_INFO[d].label}
+                            </button>
+                          ))}
+                        </div>
+                      </div>
+
+                      <div className="duet-diff-row blue">
+                        <div className="duet-diff-who">
+                          <span className="duet-dot blue" />
+                          <span>{rightP?.avatar ?? '🎹'}</span>
+                          <strong>{rightP?.name ?? 'Blue'}</strong>
+                          {rightP?.littleHands && <span title="Little Hands">✋</span>}
+                        </div>
+                        <div className="duet-diff-pills">
+                          {DIFFICULTIES.map((d) => (
+                            <button
+                              key={d}
+                              className={`duet-diff-btn d-${d} ${duet.rightDifficulty === d ? 'active' : ''}`}
+                              onClick={() => onChangeDuetDifficulty('right', d)}
+                            >
+                              {PLAY_DIFFICULTY_INFO[d].label}
+                            </button>
+                          ))}
+                        </div>
+                      </div>
+                    </div>
                   );
-                })}
-              </div>
+                })()
+              ) : (
+                <div className="diff-selector">
+                  {DIFFICULTIES.map((d) => {
+                    const subMap: Record<PlayDifficulty, string> = {
+                      easy: '1 Hand · Melody',
+                      medium: '2 Hands · Light',
+                      hard: 'Full Chords',
+                      expert: 'All Notes',
+                    };
+                    return (
+                      <button
+                        key={d}
+                        className={`diff-btn d-${d} ${playDifficulty === d ? 'active' : ''}`}
+                        onClick={() => onChangePlayDifficulty(d)}
+                      >
+                        <span className="diff-btn-inner">
+                          <strong>{PLAY_DIFFICULTY_INFO[d].label}</strong>
+                          <small>{subMap[d]}</small>
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
 
               {/* PLAY / WAIT / LISTEN */}
               <div className="launch-row">
@@ -746,27 +815,38 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
 
               {/* 2-COLUMN BOTTOM DECK: TOP SCORES + PERSONAL BEST */}
               <div className="spotlight-bottom-deck">
-                {/* LEFT: LEADERBOARD */}
+                {/* LEFT: LEADERBOARD (segregated: Duet Top Scores in Duet Mode, Solo Top Scores in Solo) */}
                 <div className="spotlight-lb">
                   <div className="spotlight-section-head">
-                    <span>Top Scores</span>
+                    <span>{duet ? 'Duet Top Scores' : 'Top Scores'}</span>
                   </div>
 
                   {selectedScores.length === 0 ? (
-                    <div className="lb-empty-card">No scores yet</div>
+                    <div className="lb-empty-card">
+                      {duet ? 'No duet scores yet' : 'No scores yet'}
+                    </div>
                   ) : (
                     selectedScores.map((sc, i) => {
                       const p = profileMap.get(sc.profileId);
+                      const p2 = sc.duetRightProfileId ? profileMap.get(sc.duetRightProfileId) : undefined;
                       return (
                         <div key={sc.id} className="lb-row">
                           <span className="lb-rank">#{i + 1}</span>
                           <span className="lb-name">
-                            {p?.avatar ?? '🎹'} {p?.name ?? 'Player'}
-                            {sc.littleHands && <span title="Little Hands"> ✋</span>}
-                            {sc.playDifficulty && (
-                              <em className={`mini-diff-tag d-${sc.playDifficulty}`}>
-                                {PLAY_DIFFICULTY_INFO[sc.playDifficulty].short}
-                              </em>
+                            {sc.isDuet ? (
+                              <>
+                                {p?.avatar ?? '🎹'} {p?.name ?? 'Red'} &amp; {p2?.avatar ?? '🎹'} {p2?.name ?? 'Blue'}
+                              </>
+                            ) : (
+                              <>
+                                {p?.avatar ?? '🎹'} {p?.name ?? 'Player'}
+                                {sc.littleHands && <span title="Little Hands"> ✋</span>}
+                                {sc.playDifficulty && (
+                                  <em className={`mini-diff-tag d-${sc.playDifficulty}`}>
+                                    {PLAY_DIFFICULTY_INFO[sc.playDifficulty].short}
+                                  </em>
+                                )}
+                              </>
                             )}
                           </span>
                           <span className="lb-acc">{sc.accuracy}%</span>
@@ -777,15 +857,23 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
                   )}
                 </div>
 
-                {/* RIGHT: YOUR BEST */}
+                {/* RIGHT: YOUR BEST (or DUET BEST) */}
                 <div className="spotlight-side-col">
                   {(() => {
                     const myBest = myBestBySong.get(selectedSong.id);
                     const activeProf = profileMap.get(activeProfileId);
+                    const leftP = duet ? profileMap.get(duet.leftProfileId) : undefined;
+                    const rightP = duet ? profileMap.get(duet.rightProfileId) : undefined;
                     return (
                       <div className="spotlight-card personal-best-card">
                         <div className="spotlight-section-head">
-                          <span>{activeProf ? `${activeProf.avatar} Your Best` : 'Your Best'}</span>
+                          <span>
+                            {duet
+                              ? `${leftP?.avatar ?? '🎹'}${rightP?.avatar ?? '🎹'} Duet Best`
+                              : activeProf
+                                ? `${activeProf.avatar} Your Best`
+                                : 'Your Best'}
+                          </span>
                           {myBest && (
                             <span className="row-stars">
                               {Array.from({ length: myBest.stars }).map((_, i) => (

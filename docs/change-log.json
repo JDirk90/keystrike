@@ -3,6 +3,41 @@
   "intro": "What changed in each version, and why. Newest first. The Word copy is rebuilt from docs/change-log.json with: npm run docs",
   "entries": [
     {
+      "version": "v24",
+      "date": "2026-12-21",
+      "status": "Shipped: KeyStrike.apk rebuilt, deployed to Netlify, and pushed to GitHub.",
+      "sections": [
+        {
+          "heading": "Duet Mode with mix-and-match difficulty & side-by-side results",
+          "what": [
+            "Added a 'Duet' tab in the top navigation bar (right before Practice and Jam). Tapping it asks you to pick a second family player (with one-tap Red/Blue side swap) and enters Duet Mode; tapping it again opens an 'End Duet Mode?' dialog to switch back to solo.",
+            "In Duet Mode, the song screen shows separate Red (Left) and Blue (Right) difficulty pickers so each player can choose their own level independently (including a gentle single-note bass line when Red picks Easy). Each player's Little Hands setting is also applied independently to their own color.",
+            "Tracks Red and Blue score, accuracy, and combo separately during Play mode, hides the solo L/Both/R toggle, works naturally in Wait mode (waits for both players), and shows side-by-side Red & Blue score cards plus the combined Team Total on the end screen.",
+            "Saved Duet runs go to their own segregated 'Duet Top Scores' and 'Duet Best' scoreboard (shown whenever Duet Mode is active) and never mix with Solo Top Scores."
+          ],
+          "why": [
+            "Jaden noted that many tougher songs are a blast to play as a parent-and-kid or two-player duet on one piano, with one person owning Red and the other owning Blue."
+          ],
+          "notes": [
+            "Solo Top Scores and Duet Top Scores are completely separate."
+          ]
+        },
+        {
+          "heading": "Fixed Red/Blue hand mixup on slightly rolled chords",
+          "what": [
+            "Fixed a bug in src/engine/handSplitter.ts where notes inside a 35 ms chord window stayed in millisecond arrival order instead of being sorted low-to-high by pitch before dividing Left (Red) and Right (Blue) hands.",
+            "Bumped AUTO_HANDS_VERSION from 1 to 2 in src/engine/songParser.ts so every tablet automatically re-splits saved songs once on load."
+          ],
+          "why": [
+            "In Hades 2 ('I Am Gonna Claw') and other songs with slightly rolled chords (1–3 ms between bass and treble), a bass note like B2 landing 3 ms after a high G#4 got colored Blue while the higher note got colored Red."
+          ],
+          "notes": [
+            "No re-importing needed: saved songs automatically refresh their hand colors the first time you open v24."
+          ]
+        }
+      ]
+    },
+    {
       "version": "v23",
       "date": "2026-12-20",
       "status": "Shipped: KeyStrike.apk rebuilt, deployed to Netlify, and pushed to GitHub.",

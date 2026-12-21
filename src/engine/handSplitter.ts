@@ -117,11 +117,14 @@ export function assignHandsAuto(notes: NoteEvent[]): NoteEvent[] {
   if (notes.length === 0) return [];
   const sorted = [...notes].sort((a, b) => a.time - b.time || a.midi - b.midi);
 
-  // Group into moments
+  // Group into moments, sorting each moment's notes low-to-high by pitch so slightly rolled
+  // chords (1-35ms apart) never get a low bass note assigned to Right Hand or high note to Left!
   const moments: { start: number; end: number; t: number }[] = [];
   for (let i = 0; i < sorted.length; ) {
     let j = i + 1;
     while (j < sorted.length && sorted[j].time - sorted[i].time <= CHORD_WINDOW_SEC) j++;
+    const slice = sorted.slice(i, j).sort((a, b) => a.midi - b.midi || a.time - b.time);
+    for (let k = 0; k < slice.length; k++) sorted[i + k] = slice[k];
     moments.push({ start: i, end: j, t: sorted[i].time });
     i = j;
   }
@@ -198,5 +201,5 @@ export function assignHandsAuto(notes: NoteEvent[]): NoteEvent[] {
       result[k] = { ...sorted[k], hand };
     }
   });
-  return result;
+  return result.sort((a, b) => a.time - b.time || a.midi - b.midi);
 }

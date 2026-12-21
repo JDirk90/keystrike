@@ -19,7 +19,11 @@ import {
   midiToShortName,
   type KeyRect,
 } from '../engine/musicUtils';
-import { buildDifficultyNotes, PLAY_DIFFICULTY_INFO } from '../engine/difficultyEngine';
+import {
+  buildDifficultyNotes,
+  buildDuetNotes,
+  PLAY_DIFFICULTY_INFO,
+} from '../engine/difficultyEngine';
 import { applyHandReach, REACH_LIMITS } from '../engine/handReach';
 import {
   PEDAL_SETTINGS,
@@ -81,6 +85,10 @@ interface PianoHighwayProps {
   restartSeq: number;
   /** ✋ Little Hands player: no chords or holds wider than a 5th (engine/handReach.ts) */
   littleHands?: boolean;
+  /** Optional separate Little Hands flag for the Right (Blue) player in Duet mode */
+  rightLittleHands?: boolean;
+  /** When in Duet mode, separate difficulties for Red (left) and Blue (right) players */
+  duetDifficulties?: { left: PlayDifficulty; right: PlayDifficulty } | null;
   /** Practising one section: only its notes show and count, and it loops with breathing room. */
   practiceRange?: { start: number; end: number } | null;
   settings: AppSettings;
@@ -262,6 +270,8 @@ export const PianoHighway: React.FC<PianoHighwayProps> = React.memo(({
   restartSeq,
   practiceRange,
   littleHands = false,
+  rightLittleHands,
+  duetDifficulties = null,
   settings,
   onTimeUpdate,
   onStatsUpdate,
@@ -280,18 +290,26 @@ export const PianoHighway: React.FC<PianoHighwayProps> = React.memo(({
   const levelPedal = pedalSplit.player;
   const autoPedalSpans = pedalSplit.auto;
 
-  // The notes this run uses: the difficulty level's pick, then the hand reach rules (impossible
-  // holds/chords fixed for everyone; Little Hands players get a 5th limit). Saved songs never change.
+  // The notes this run uses: solo difficulty or mix-and-match Duet, then hand reach rules
+  // (per-player Little Hands in Duet mode). Saved songs never change.
   const activeNotes = React.useMemo(
     () =>
       song
         ? applyHandReach(
-            buildDifficultyNotes(song.notes, playDifficulty, song.intensityTier ?? 5),
+            duetDifficulties
+              ? buildDuetNotes(
+                  song.notes,
+                  duetDifficulties.left,
+                  duetDifficulties.right,
+                  song.intensityTier ?? 5
+                )
+              : buildDifficultyNotes(song.notes, playDifficulty, song.intensityTier ?? 5),
             littleHands,
-            fullPedal
+            fullPedal,
+            rightLittleHands
           )
         : [],
-    [song, playDifficulty, littleHands, fullPedal]
+    [song, playDifficulty, duetDifficulties?.left, duetDifficulties?.right, littleHands, rightLittleHands, fullPedal]
   );
 
   // Real time signature & verified beat grid (automatically finds steady tempo on placeholder-120
@@ -487,6 +505,8 @@ export const PianoHighway: React.FC<PianoHighwayProps> = React.memo(({
       timedHits: 0,
       short: 0,
       long: 0,
+      leftStats: { hits: 0, misses: 0, combo: 0, maxCombo: 0, accuracy: 100, score: 0 },
+      rightStats: { hits: 0, misses: 0, combo: 0, maxCombo: 0, accuracy: 100, score: 0 },
     };
     overdueHoldsRef.current.clear();
     propsRef.current.onStatsUpdate({ ...statsRef.current });
@@ -505,7 +525,17 @@ export const PianoHighway: React.FC<PianoHighwayProps> = React.memo(({
     resetSongState(
       practiceRange ? practiceRange.start - PRACTICE_LEAD_SECONDS : -LEAD_IN_SECONDS
     );
-  }, [song?.id, mode, handMode, playDifficulty, restartSeq, practiceRange?.start, practiceRange?.end]);
+  }, [
+    song?.id,
+    mode,
+    handMode,
+    playDifficulty,
+    duetDifficulties?.left,
+    duetDifficulties?.right,
+    restartSeq,
+    practiceRange?.start,
+    practiceRange?.end,
+  ]);
 
   // Silence any ringing backing/demo notes when paused or unmounted
   useEffect(() => {
@@ -626,9 +656,34 @@ export const PianoHighway: React.FC<PianoHighwayProps> = React.memo(({
     floatsRef.current.push({ x: keyRect.centerX, y: keyboardTopYRef.current - 22, text, color, life: 0, maxLife: 0.75 });
   };
 
-  const applyJudgment = (judgment: HitJudgment, midi?: number, sub?: string) => {
+  const applyJudgment = (
+    judgment: HitJudgment,
+    midi?: number,
+    sub?: string,
+    noteHand?: 'left' | 'right'
+  ) => {
     const st = statsRef.current;
     const colors = getThemeColors(propsRef.current.settings.theme);
+
+    // Track per-hand stats (powers side-by-side Red vs. Blue tracking in Duet mode)
+    if (noteHand) {
+      const hs = noteHand === 'left'
+        ? (st.leftStats ?? (st.leftStats = { hits: 0, misses: 0, combo: 0, maxCombo: 0, accuracy: 100, score: 0 }))
+        : (st.rightStats ?? (st.rightStats = { hits: 0, misses: 0, combo: 0, maxCombo: 0, accuracy: 100, score: 0 }));
+      if (judgment === 'miss') {
+        hs.misses += 1;
+        hs.combo = 0;
+      } else {
+        hs.hits += 1;
+        hs.combo += 1;
+        if (hs.combo > hs.maxCombo) hs.maxCombo = hs.combo;
+        const mult = hs.combo >= 50 ? 4 : hs.combo >= 25 ? 3 : hs.combo >= 10 ? 2 : 1;
+        const pts = judgment === 'perfect' ? 300 : judgment === 'great' ? 200 : 100;
+        hs.score += Math.round(pts * mult);
+      }
+      const hTotal = hs.hits + hs.misses;
+      if (hTotal > 0) hs.accuracy = Math.round((hs.hits / hTotal) * 100);
+    }
 
     if (judgment === 'miss') {
       st.miss += 1;
@@ -788,7 +843,7 @@ export const PianoHighway: React.FC<PianoHighwayProps> = React.memo(({
             waitHitIdsRef.current.add(matchedNote.id);
             const activeEntry = activeKeysRef.current.get(midi);
             if (activeEntry) activeEntry.hand = matchedNote.hand;
-            applyJudgment('perfect', midi);
+            applyJudgment('perfect', midi, undefined, matchedNote.hand);
           } else {
             // Subtle key feedback even if wrong key
             spawnHitEffects(midi, 'rgba(148, 163, 184, 0.7)');
@@ -851,7 +906,7 @@ export const PianoHighway: React.FC<PianoHighwayProps> = React.memo(({
               timingWord = 'LATE';
             }
           }
-          applyJudgment(judgment, midi, timingWord);
+          applyJudgment(judgment, midi, timingWord, bestNote.hand);
 
           // Register long notes (>= 0.55s) for Guitar Hero-style sustain/hold bonus ticks
           if (bestNote.duration >= 0.55) {
@@ -1162,7 +1217,7 @@ export const PianoHighway: React.FC<PianoHighwayProps> = React.memo(({
               if (!st || st.status !== 'pending') continue;
               st.status = 'missed';
               st.judgment = 'miss';
-              applyJudgment('miss', n.midi);
+              applyJudgment('miss', n.midi, undefined, n.hand);
             }
 
             // Award hold bonus points while holding key (or Roland sustain pedal) on long notes

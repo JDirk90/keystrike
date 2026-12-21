@@ -80,13 +80,15 @@ const pedalDownAt = (pedal: [number, number][] | undefined, t: number) =>
 export function applyHandReach(
   notes: NoteEvent[],
   littleHands: boolean,
-  pedal?: [number, number][]
+  pedal?: [number, number][],
+  rightLittleHands?: boolean
 ): NoteEvent[] {
   if (notes.length === 0) return notes;
-  const limit = littleHands ? REACH_LIMITS.littleHands : REACH_LIMITS.everyone;
 
   const out = notes.map((n) => ({ ...n }));
   for (const hand of ['left', 'right'] as const) {
+    const useLittle = hand === 'right' ? (rightLittleHands ?? littleHands) : littleHands;
+    const limit = useLittle ? REACH_LIMITS.littleHands : REACH_LIMITS.everyone;
     const h = out
       .filter((n) => n.hand === hand && !n.backingOnly)
       .sort((a, b) => a.time - b.time || a.midi - b.midi);

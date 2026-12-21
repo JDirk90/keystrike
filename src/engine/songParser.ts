@@ -7,7 +7,7 @@ import { detectSongPack, parsePackTxt, type PackSettings } from './wishlistPacks
 import { assignHandsAuto } from './handSplitter';
 
 /** Bump when the automatic hand splitter changes enough that saved songs should be redone. */
-export const AUTO_HANDS_VERSION = 1;
+export const AUTO_HANDS_VERSION = 2;
 
 /**
  * True when a song's left/right hands look like a machine guess rather than a real arrangement:
