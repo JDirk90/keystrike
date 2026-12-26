@@ -19,6 +19,7 @@ import {
 import type {
   DuetConfig,
   GameMode,
+  HandMode,
   HighScoreEntry,
   InstrumentId,
   PlayDifficulty,
@@ -53,6 +54,8 @@ interface LibraryViewProps {
   selectedId: string | null;
   onSelectSong: (id: string | null) => void;
   playDifficulty: PlayDifficulty;
+  handMode?: HandMode;
+  onChangeHandMode?: (hm: HandMode) => void;
   duet?: DuetConfig | null;
   onChangeDuetDifficulty?: (side: 'left' | 'right', diff: PlayDifficulty) => void;
   instrumentOverrides: Record<string, InstrumentId>;
@@ -100,6 +103,8 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
   selectedId,
   onSelectSong,
   playDifficulty,
+  handMode = 'both',
+  onChangeHandMode,
   duet,
   onChangeDuetDifficulty,
   instrumentOverrides,
@@ -367,10 +372,11 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
     return chart.filter(
       (n) =>
         !n.backingOnly &&
+        (duet || handMode === 'both' || n.hand === handMode) &&
         (sectionStart === undefined ||
           (n.time >= sectionStart - 0.01 && n.time < (sectionEnd ?? Infinity) - 0.001))
     ).length;
-  }, [selectedSong, playDifficulty, profileMap, activeProfileId, sectionStart, sectionEnd]);
+  }, [selectedSong, playDifficulty, handMode, duet, profileMap, activeProfileId, sectionStart, sectionEnd]);
   const selectedScores = useMemo(
     () =>
       selectedSong
@@ -763,6 +769,33 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
                       </button>
                     );
                   })}
+                </div>
+              )}
+
+              {/* REMEMBERED HAND PICKER (Solo Mode, Medium/Hard/Expert) */}
+              {!duet && onChangeHandMode && playDifficulty !== 'easy' && (
+                <div className="spotlight-hand-row">
+                  <span className="spotlight-hand-label">Hands</span>
+                  <div className="segmented-control hand-ctrl spotlight-hand-ctrl">
+                    <button
+                      className={handMode === 'left' ? 'active left' : ''}
+                      onClick={() => onChangeHandMode('left')}
+                    >
+                      L Hand
+                    </button>
+                    <button
+                      className={handMode === 'both' ? 'active' : ''}
+                      onClick={() => onChangeHandMode('both')}
+                    >
+                      Both
+                    </button>
+                    <button
+                      className={handMode === 'right' ? 'active right' : ''}
+                      onClick={() => onChangeHandMode('right')}
+                    >
+                      R Hand
+                    </button>
+                  </div>
                 </div>
               )}
 

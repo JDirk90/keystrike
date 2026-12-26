@@ -148,68 +148,119 @@ export function analyzeSongIntensity(notes: NoteEvent[], duration: number): Inte
   const avgChordSize = totalPolyphony / Math.max(1, chordGroups);
   const twoHandRatio = twoHandGroups / Math.max(1, chordGroups);
 
-  // Hand jump velocity
-  const computeHandJumps = (hand: 'left' | 'right') => {
+  // Keyboard width & unique keys used across the song
+  const uniqueKeys = new Set(sorted.map((n) => n.midi)).size;
+
+  // Per-hand travel: average jump distance, fast leaps, keyboard span, and hand-position shifts
+  // (how often a hand has to pick up and relocate outside a comfortable 5-finger zone)
+  const computeHandTravel = (hand: 'left' | 'right') => {
     const hNotes = sorted.filter((n) => n.hand === hand);
-    if (hNotes.length < 2) return 0;
+    if (hNotes.length < 2) return { jump: 0, shiftsPerSec: 0, span: 0 };
+    let anchorLo = hNotes[0].midi;
+    let anchorHi = hNotes[0].midi;
+    let shifts = 0;
     let jumpSum = 0;
     let fastJumps = 0;
+    let minM = hNotes[0].midi;
+    let maxM = hNotes[0].midi;
     for (let k = 1; k < hNotes.length; k++) {
+      const m = hNotes[k].midi;
+      if (m < minM) minM = m;
+      if (m > maxM) maxM = m;
       const dt = Math.max(0.06, hNotes[k].time - hNotes[k - 1].time);
-      const dist = Math.abs(hNotes[k].midi - hNotes[k - 1].midi);
+      const dist = Math.abs(m - hNotes[k - 1].midi);
       jumpSum += dist;
-      if (dist >= 7 && dt <= 0.35) fastJumps++;
+      if (dist >= 7 && dt <= 0.4) fastJumps++;
+      const nextLo = Math.min(anchorLo, m);
+      const nextHi = Math.max(anchorHi, m);
+      if (nextHi - nextLo > 8) {
+        shifts++;
+        anchorLo = m;
+        anchorHi = m;
+      } else {
+        anchorLo = nextLo;
+        anchorHi = nextHi;
+      }
     }
-    return jumpSum / (hNotes.length - 1) + (fastJumps / hNotes.length) * 8;
+    return {
+      jump: jumpSum / (hNotes.length - 1) + (fastJumps / hNotes.length) * 9,
+      shiftsPerSec: shifts / activeSpan,
+      span: maxM - minM,
+    };
   };
-  const jumpFactor = (computeHandJumps('right') + computeHandJumps('left')) / 2;
+  const rTravel = computeHandTravel('right');
+  const lTravel = computeHandTravel('left');
 
-  const blackCount = sorted.reduce((acc, n) => acc + (isBlackKey(n.midi) ? 1 : 0), 0);
+  let blackCount = 0;
+  let bwSwitches = 0;
+  for (let k = 0; k < sorted.length; k++) {
+    if (isBlackKey(sorted[k].midi)) blackCount++;
+    if (k > 0 && isBlackKey(sorted[k].midi) !== isBlackKey(sorted[k - 1].midi)) bwSwitches++;
+  }
   const blackKeyRatio = blackCount / sorted.length;
+  const bwSwitchRate = bwSwitches / sorted.length;
 
   const leftCount = sorted.filter((n) => n.hand === 'left').length;
   const usesBothHands = leftCount >= Math.max(3, sorted.length * 0.1);
+  const handSpanAvg = usesBothHands ? (rTravel.span + lTravel.span) / 2 : rTravel.span;
+  const shiftRate = usesBothHands ? (rTravel.shiftsPerSec + lTravel.shiftsPerSec) / 2 : rTravel.shiftsPerSec;
+  const jumpFactor = usesBothHands ? (rTravel.jump + lTravel.jump) / 2 : rTravel.jump;
 
-  // Subtle stamina / focus factor: short < 45s tracks ease slightly (-4),
-  // normal 1:30-2:30 tracks are neutral (0), 3:30+ marathons get a gentle +3..+5 bump
+  // Subtle stamina / focus factor: short < 45s tracks ease slightly (-3),
+  // normal 1:30-2:30 tracks are neutral (0), 3:30+ marathons get a gentle +2..+4 bump
   const staminaAdjust =
     duration < 45
-      ? -4
+      ? -3
       : duration < 75
-        ? -2
+        ? -1
         : duration <= 165
           ? 0
-          : Math.min(5, Math.round(((duration - 165) / 60) * 2.2));
+          : Math.min(4, Math.round(((duration - 165) / 60) * 1.8));
 
-  // Smooth non-clipping curve across the full 1..20+ NPS spectrum
-  const densityScore = Math.min(36, Math.pow(avgNotesPerSec, 0.85) * 3.1);
-  const peakScore = Math.min(24, Math.pow(peakNotesPerSec, 0.8) * 1.65);
-  const chordScore = Math.min(18, Math.max(0, avgChordSize - 1) * 7.8);
-  const jumpScore = Math.min(11, Math.max(0, jumpFactor - 2.0) * 1.15);
-  const blackScore = Math.min(6, blackKeyRatio * 14);
-  const handBonus = usesBothHands ? 2 + Math.min(3, twoHandRatio * 5) : 0;
+  // Balanced piano-feel curve (v25): speed (~36 pts), keyboard width & unique keys (~18 pts),
+  // hand jumps & position shifts (~18 pts), black-key hunting (~14 pts), chords & 2-hand (~18 pts)
+  const densityScore = Math.min(22, Math.pow(avgNotesPerSec, 0.85) * 2.1);
+  const peakScore = Math.min(14, Math.pow(peakNotesPerSec, 0.8) * 1.05);
+  const widthScore = Math.min(
+    18,
+    Math.max(0, uniqueKeys - 6) * 0.42 + Math.max(0, handSpanAvg - 8) * 0.25
+  );
+  const shiftScore = Math.min(
+    18,
+    Math.max(0, jumpFactor - 1.8) * 1.2 + Math.min(8, shiftRate * 8.5)
+  );
+  const blackScore = Math.min(14, blackKeyRatio * 24 + bwSwitchRate * 7);
+  const chordScore = Math.min(12, Math.max(0, avgChordSize - 1) * 5.8);
+  const handBonus = usesBothHands ? 2 + Math.min(4, twoHandRatio * 5.5) : 0;
 
   const rawScore = Math.max(
     1,
     Math.min(
       100,
       Math.round(
-        densityScore + peakScore + chordScore + jumpScore + blackScore + handBonus + staminaAdjust
+        densityScore +
+          peakScore +
+          widthScore +
+          shiftScore +
+          blackScore +
+          chordScore +
+          handBonus +
+          staminaAdjust
       )
     )
   );
 
-  // Exact browser-calibrated 10-tier thresholds (~9-11 tracks per tier)
+  // Calibrated 10-tier thresholds across the 155-song library (v25)
   let tier = 1;
-  if (rawScore >= 70) tier = 10;
-  else if (rawScore >= 64) tier = 9;
-  else if (rawScore >= 59) tier = 8;
-  else if (rawScore >= 50) tier = 7;
-  else if (rawScore >= 46) tier = 6;
-  else if (rawScore >= 42) tier = 5;
-  else if (rawScore >= 38) tier = 4;
-  else if (rawScore >= 31) tier = 3;
-  else if (rawScore >= 15) tier = 2;
+  if (rawScore >= 90) tier = 10;
+  else if (rawScore >= 86) tier = 9;
+  else if (rawScore >= 78) tier = 8;
+  else if (rawScore >= 75) tier = 7;
+  else if (rawScore >= 72) tier = 6;
+  else if (rawScore >= 68) tier = 5;
+  else if (rawScore >= 61) tier = 4;
+  else if (rawScore >= 55) tier = 3;
+  else if (rawScore >= 20) tier = 2;
   else tier = 1;
 
   return {

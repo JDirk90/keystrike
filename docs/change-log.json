@@ -3,6 +3,57 @@
   "intro": "What changed in each version, and why. Newest first. The Word copy is rebuilt from docs/change-log.json with: npm run docs",
   "entries": [
     {
+      "version": "v25",
+      "date": "2026-12-26",
+      "status": "Shipped: KeyStrike.apk rebuilt, deployed to Netlify, and pushed to GitHub.",
+      "sections": [
+        {
+          "heading": "Smarter Tier formula (keyboard width, hand shifts, and black-key hunting)",
+          "what": [
+            "Rebalanced analyzeSongIntensity() in src/engine/difficultyEngine.ts so raw note speed no longer dominates 60% of a song's Tier.",
+            "Added keyboard width / unique keys used (~18 pts), per-hand position shifts outside a 5-finger zone + fast leaps (~18 pts), and stronger black-key + white-to-black switching weight (~14 pts), recalibrated across all 155 library songs.",
+            "Saved songs automatically recalculate their updated Tier on load — no re-importing needed."
+          ],
+          "why": [
+            "Jaden noted that playing 5–6 parked white keys fast is much easier than sprawling across 12+ keys with octave shifts and scattered black keys. On the 155-song library, songs like Saria's Song (T7->T4, 1% black keys), You Belong With Me (T6->T3), and Frog's Theme (T4->T2) moved down, while black-key-heavy tracks like Yellow Submarine (T7->T8, 77% black keys) and Shake It Off (T7->T8) moved up."
+          ],
+          "notes": []
+        },
+        {
+          "heading": "Remembered L / Both / R hand selector on the song screen",
+          "what": [
+            "Added a compact 'Hands: L Hand | Both | R Hand' selector right on the song screen (shown in Solo mode on Medium/Hard/Expert, hidden on Easy and Duet).",
+            "Each player's chosen hand preference is now saved on their profile (preferredHandMode) and remembered across songs until changed (whether changed on the song screen or in-song)."
+          ],
+          "why": [
+            "Jaden often practices Medium with R Hand only and didn't want to keep re-selecting R at the start of every single song."
+          ],
+          "notes": []
+        },
+        {
+          "heading": "Keyboard Size selector (88 / 76 / 61 / 49 keys) with automatic octave-fitting",
+          "what": [
+            "Added a 4-button Keyboard Size selector in the MIDI menu (88 Keys Full Piano, 76 Keys, 61 Keys / 5 Octaves, 49 Keys / 4 Octaves; defaults to 88 Keys).",
+            "When a smaller keyboard is selected, any off-keyboard notes are automatically shifted inward by octaves onto the same musical letter (deduplicating any unison) and the on-screen keyboard clamps strictly to that range."
+          ],
+          "why": [
+            "Jaden's dad has a 61-key light-up keyboard; measuring the 155-song library showed 101 songs dip below C2 at least once, yet only ~3.5% of notes are outside C2–C7. Auto-fitting keeps all 155 songs playable and lights up real physical keys instead of locking out two-thirds of the library."
+          ],
+          "notes": []
+        },
+        {
+          "heading": "Brighter vertical C and Middle C guide lines",
+          "what": [
+            "Increased contrast and line thickness on the vertical C octave lines (1.6 px, brighter white/charcoal) and Middle C line (2.5 px) plus brighter C2–C6 top tags in PianoHighway.tsx."
+          ],
+          "why": [
+            "Jaden found the C and Middle C vertical guide lines essential for orienting fast hand jumps during play."
+          ],
+          "notes": []
+        }
+      ]
+    },
+    {
       "version": "v24",
       "date": "2026-12-21",
       "status": "Shipped: KeyStrike.apk rebuilt, deployed to Netlify, and pushed to GitHub.",

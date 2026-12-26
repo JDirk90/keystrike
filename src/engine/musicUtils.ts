@@ -1,10 +1,46 @@
-import type { NoteEvent } from '../types';
+import type { KeyboardSize, NoteEvent } from '../types';
 
 const NOTE_NAMES = ['C', 'C#', 'D', 'D#', 'E', 'F', 'F#', 'G', 'G#', 'A', 'A#', 'B'];
 const BLACK_SEMITONES = new Set([1, 3, 6, 8, 10]);
 
 export const FULL_PIANO_MIN = 21; // A0
 export const FULL_PIANO_MAX = 108; // C8
+
+export const KEYBOARD_SIZE_RANGES: Record<KeyboardSize, { min: number; max: number; label: string; sub: string }> = {
+  88: { min: 21, max: 108, label: '88 Keys', sub: 'Full Piano' },
+  76: { min: 28, max: 103, label: '76 Keys', sub: 'E1 – G7' },
+  61: { min: 36, max: 96, label: '61 Keys', sub: '5 Octaves' },
+  49: { min: 36, max: 84, label: '49 Keys', sub: '4 Octaves' },
+};
+
+/**
+ * Octave-folds any notes outside a smaller keyboard's physical range inward so every
+ * song stays 100% playable and lights up real physical keys on 61/76/49-key keyboards.
+ */
+export function fitNotesToKeyboardSize(notes: NoteEvent[], size: KeyboardSize = 88): NoteEvent[] {
+  if (size === 88 || notes.length === 0) return notes;
+  const { min, max } = KEYBOARD_SIZE_RANGES[size] ?? KEYBOARD_SIZE_RANGES[88];
+  const shifted = notes.map((n) => {
+    if (n.midi >= min && n.midi <= max) return n;
+    let m = n.midi;
+    while (m < min) m += 12;
+    while (m > max) m -= 12;
+    return { ...n, midi: m, name: midiToName(m) };
+  });
+  // Deduplicate simultaneous unisons created by octave folding (keep playable note over backing)
+  const out: NoteEvent[] = [];
+  for (const n of shifted) {
+    const clash = out.find(
+      (prev) => prev.midi === n.midi && Math.abs(prev.time - n.time) < 0.035 && prev.hand === n.hand
+    );
+    if (clash) {
+      if (clash.backingOnly && !n.backingOnly) clash.backingOnly = false;
+      continue;
+    }
+    out.push(n);
+  }
+  return out;
+}
 
 export function isBlackKey(midi: number): boolean {
   return BLACK_SEMITONES.has(((midi % 12) + 12) % 12);
@@ -53,10 +89,12 @@ export interface KeyRect {
  */
 export function computeKeyboardRange(
   notes: NoteEvent[],
-  mode: 'auto' | '88'
+  mode: 'auto' | '88',
+  keyboardSize: KeyboardSize = 88
 ): { minMidi: number; maxMidi: number } {
+  const bounds = KEYBOARD_SIZE_RANGES[keyboardSize] ?? KEYBOARD_SIZE_RANGES[88];
   if (mode === '88' || notes.length === 0) {
-    return { minMidi: FULL_PIANO_MIN, maxMidi: FULL_PIANO_MAX };
+    return { minMidi: bounds.min, maxMidi: bounds.max };
   }
 
   let lo = 127;
@@ -65,26 +103,28 @@ export function computeKeyboardRange(
     if (n.midi < lo) lo = n.midi;
     if (n.midi > hi) hi = n.midi;
   }
+  lo = Math.max(bounds.min, Math.min(bounds.max, lo));
+  hi = Math.max(bounds.min, Math.min(bounds.max, hi));
 
   // Ensure both boundaries are white keys so no edge black key is clipped
-  if (isBlackKey(lo) && lo > FULL_PIANO_MIN) lo -= 1;
-  if (isBlackKey(hi) && hi < FULL_PIANO_MAX) hi += 1;
+  if (isBlackKey(lo) && lo > bounds.min) lo -= 1;
+  if (isBlackKey(hi) && hi < bounds.max) hi += 1;
 
   // Keep super-easy tiny songs at least 2 octaves wide (C-to-C when it fits) so orientation stays clear
   if (hi - lo < 24) {
     const cBelow = Math.floor(lo / 12) * 12;
     const cAbove = cBelow + 24;
-    if (cBelow >= FULL_PIANO_MIN && cAbove <= FULL_PIANO_MAX && lo >= cBelow && hi <= cAbove) {
+    if (cBelow >= bounds.min && cAbove <= bounds.max && lo >= cBelow && hi <= cAbove) {
       lo = cBelow;
       hi = cAbove;
     } else {
       while (hi - lo < 24) {
-        if (lo > FULL_PIANO_MIN) lo -= 1;
-        if (hi - lo < 24 && hi < FULL_PIANO_MAX) hi += 1;
-        if (lo <= FULL_PIANO_MIN && hi >= FULL_PIANO_MAX) break;
+        if (lo > bounds.min) lo -= 1;
+        if (hi - lo < 24 && hi < bounds.max) hi += 1;
+        if (lo <= bounds.min && hi >= bounds.max) break;
       }
-      if (isBlackKey(lo) && lo > FULL_PIANO_MIN) lo -= 1;
-      if (isBlackKey(hi) && hi < FULL_PIANO_MAX) hi += 1;
+      if (isBlackKey(lo) && lo > bounds.min) lo -= 1;
+      if (isBlackKey(hi) && hi < bounds.max) hi += 1;
     }
   }
 

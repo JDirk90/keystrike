@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { Bluetooth, CheckCircle2, Piano, Usb, X, AlertCircle } from 'lucide-react';
-import type { AppSettings, MidiDeviceSummary } from '../types';
+import type { AppSettings, KeyboardSize, MidiDeviceSummary } from '../types';
+import { KEYBOARD_SIZE_RANGES } from '../engine/musicUtils';
 import { midiInput } from '../engine/midiInput';
 import type { NativeBleMidiCandidate } from '../engine/nativeMidi';
 import { cleanMidiDeviceName } from '../engine/musicUtils';
@@ -104,6 +105,7 @@ export const MidiModal: React.FC<MidiModalProps> = ({
 
   const bleDevice = devices.find((d) => d.transport === 'bluetooth');
   const rolandCh = settings.rolandMidiChannel ?? 4;
+  const keyboardSize: KeyboardSize = settings.keyboardSize ?? 88;
   const bleLatencyMs = settings.bleLatencyMs ?? 20;
   const usbLatencyMs = settings.usbLatencyMs ?? 0;
   const usbConnected = devices.some((d) => d.transport === 'usb');
@@ -116,7 +118,7 @@ export const MidiModal: React.FC<MidiModalProps> = ({
             <Piano size={20} />
             <h2>MIDI Setup</h2>
             <span style={{ fontSize: 11, opacity: 0.55, marginLeft: 4 }}>
-              {isNative ? 'Android APK v24' : 'v24'}
+              {isNative ? 'Android APK v25' : 'v25'}
             </span>
           </div>
           <button className="icon-btn" onClick={onClose} aria-label="Close">
@@ -222,6 +224,31 @@ export const MidiModal: React.FC<MidiModalProps> = ({
             ) : (
               <span className="hint-text">Press any key to test signal</span>
             )}
+          </div>
+
+          <div className="kb-size-card">
+            <div className="roland-test-head">
+              <span>Keyboard Size</span>
+              <span className="kb-size-hint">
+                {keyboardSize === 88 ? 'Full range' : 'Auto-fits every song'}
+              </span>
+            </div>
+            <div className="kb-size-grid">
+              {([88, 76, 61, 49] as KeyboardSize[]).map((sz) => {
+                const info = KEYBOARD_SIZE_RANGES[sz];
+                return (
+                  <button
+                    key={sz}
+                    type="button"
+                    className={`kb-size-btn ${keyboardSize === sz ? 'active' : ''}`}
+                    onClick={() => onUpdateSettings({ keyboardSize: sz })}
+                  >
+                    <strong>{info.label}</strong>
+                    <small>{info.sub}</small>
+                  </button>
+                );
+              })}
+            </div>
           </div>
 
           <div className="toggle-list">

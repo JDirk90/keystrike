@@ -6,6 +6,7 @@ export type PlayDifficulty = 'easy' | 'medium' | 'hard' | 'expert';
 export type Difficulty = 'Beginner' | 'Easy' | 'Intermediate' | 'Challenge' | 'Custom';
 export type HitJudgment = 'perfect' | 'great' | 'good' | 'miss';
 export type KeyboardRangeMode = 'auto' | '88';
+export type KeyboardSize = 88 | 76 | 61 | 49;
 export type NoteColorMode = 'auto' | 'hands' | 'rainbow';
 export type InstrumentId =
   | 'piano'
@@ -97,6 +98,7 @@ export interface PlayerProfile {
   notePalette?: NotePaletteId;
   sparkStyle?: SparkStyle;
   preferredDifficulty?: PlayDifficulty;
+  preferredHandMode?: HandMode; // remembered L / Both / R preference until changed
   soundChoice?: InstrumentId; // the player's pick in the Sound menu; undefined = each song's own sound
   littleHands?: boolean; // ✋ Little Hands: no chords or holds wider than a 5th (see engine/handReach.ts)
   badge?: string;
@@ -187,6 +189,7 @@ export interface AppSettings {
   metronome: boolean;
   showNoteLabels: boolean;
   keyboardRange: KeyboardRangeMode;
+  keyboardSize?: KeyboardSize; // physical keys on connected keyboard (default 88; smaller keyboards auto-fit)
   noteColorMode?: NoteColorMode;
   rolandMidiChannel?: number; // 4 = Roland FP-30X/NUVOLA-GX live part, 1 = standard GM
   bleLatencyMs?: number; // 0..80 ms compensation applied to Bluetooth MIDI hits (default 20)

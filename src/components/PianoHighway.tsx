@@ -14,6 +14,7 @@ import {
   buildKeyLayout,
   computeKeyboardRange,
   computeSongVolumeGain,
+  fitNotesToKeyboardSize,
   levelNoteVelocity,
   midiToName,
   midiToShortName,
@@ -159,8 +160,8 @@ function getThemeColors(theme: AppSettings['theme']) {
       bgTop: '#f4f1ea',
       bgBottom: '#e5dfd2',
       blackLane: 'rgba(14, 14, 20, 0.12)',
-      octaveLine: 'rgba(14, 14, 20, 0.28)',
-      groupLine: 'rgba(14, 14, 20, 0.14)',
+      octaveLine: 'rgba(14, 14, 20, 0.42)',
+      groupLine: 'rgba(14, 14, 20, 0.16)',
       whiteLaneLine: 'rgba(14, 14, 20, 0.06)',
       beatLine: 'rgba(14, 14, 20, 0.08)',
       strikeLine: '#d90429',
@@ -190,8 +191,8 @@ function getThemeColors(theme: AppSettings['theme']) {
     bgTop: '#161624',
     bgBottom: '#1c1c2c',
     blackLane: 'rgba(0, 0, 0, 0.52)',
-    octaveLine: 'rgba(255, 255, 255, 0.24)',
-    groupLine: 'rgba(255, 255, 255, 0.11)',
+    octaveLine: 'rgba(255, 255, 255, 0.42)',
+    groupLine: 'rgba(255, 255, 255, 0.13)',
     whiteLaneLine: 'rgba(255, 255, 255, 0.045)',
     beatLine: 'rgba(255, 255, 255, 0.06)',
     strikeLine: '#e60028',
@@ -292,24 +293,37 @@ export const PianoHighway: React.FC<PianoHighwayProps> = React.memo(({
 
   // The notes this run uses: solo difficulty or mix-and-match Duet, then hand reach rules
   // (per-player Little Hands in Duet mode). Saved songs never change.
+  const keyboardSize = settings.keyboardSize ?? 88;
   const activeNotes = React.useMemo(
     () =>
       song
-        ? applyHandReach(
-            duetDifficulties
-              ? buildDuetNotes(
-                  song.notes,
-                  duetDifficulties.left,
-                  duetDifficulties.right,
-                  song.intensityTier ?? 5
-                )
-              : buildDifficultyNotes(song.notes, playDifficulty, song.intensityTier ?? 5),
-            littleHands,
-            fullPedal,
-            rightLittleHands
+        ? fitNotesToKeyboardSize(
+            applyHandReach(
+              duetDifficulties
+                ? buildDuetNotes(
+                    song.notes,
+                    duetDifficulties.left,
+                    duetDifficulties.right,
+                    song.intensityTier ?? 5
+                  )
+                : buildDifficultyNotes(song.notes, playDifficulty, song.intensityTier ?? 5),
+              littleHands,
+              fullPedal,
+              rightLittleHands
+            ),
+            keyboardSize
           )
         : [],
-    [song, playDifficulty, duetDifficulties?.left, duetDifficulties?.right, littleHands, rightLittleHands, fullPedal]
+    [
+      song,
+      playDifficulty,
+      duetDifficulties?.left,
+      duetDifficulties?.right,
+      littleHands,
+      rightLittleHands,
+      fullPedal,
+      keyboardSize,
+    ]
   );
 
   // Real time signature & verified beat grid (automatically finds steady tempo on placeholder-120
@@ -398,6 +412,7 @@ export const PianoHighway: React.FC<PianoHighwayProps> = React.memo(({
     mode: GameMode | null;
     handMode: HandMode | null;
     rangeSetting: AppSettings['keyboardRange'] | null;
+    keyboardSize: number;
     cssW: number;
     layout: KeyRect[];
     keyMap: Map<number, KeyRect>;
@@ -406,6 +421,7 @@ export const PianoHighway: React.FC<PianoHighwayProps> = React.memo(({
     mode: null,
     handMode: null,
     rangeSetting: null,
+    keyboardSize: 88,
     cssW: 0,
     layout: [],
     keyMap: new Map(),
@@ -1025,20 +1041,23 @@ export const PianoHighway: React.FC<PianoHighwayProps> = React.memo(({
       const strikeY = cssH - pianoH;
       keyboardTopYRef.current = strikeY;
 
-      // Reuse cached keyboard layout unless song notes, mode, handMode, range setting, or width changed
+      // Reuse cached keyboard layout unless song notes, mode, handMode, range/size setting, or width changed
+      const curKbSize = curSettings.keyboardSize ?? 88;
       const cache = layoutCacheRef.current;
       if (
         cache.notesRef !== notes ||
         cache.mode !== curMode ||
         cache.handMode !== hm ||
         cache.rangeSetting !== curSettings.keyboardRange ||
+        cache.keyboardSize !== curKbSize ||
         cache.cssW !== cssW
       ) {
         const targetOnly = notes.filter((n) => isTargetNote(n, hm));
         const visibleNotes = targetOnly.length > 0 ? targetOnly : notes.filter((n) => !n.backingOnly);
         const range = computeKeyboardRange(
           curMode === 'freeplay' ? [] : visibleNotes,
-          curMode === 'freeplay' ? '88' : curSettings.keyboardRange
+          curMode === 'freeplay' ? '88' : curSettings.keyboardRange,
+          curKbSize
         );
         const built = buildKeyLayout(range.minMidi, range.maxMidi, cssW);
         const map = new Map<number, KeyRect>();
@@ -1047,6 +1066,7 @@ export const PianoHighway: React.FC<PianoHighwayProps> = React.memo(({
         cache.mode = curMode;
         cache.handMode = hm;
         cache.rangeSetting = curSettings.keyboardRange;
+        cache.keyboardSize = curKbSize;
         cache.cssW = cssW;
         cache.layout = built;
         cache.keyMap = map;
@@ -1343,7 +1363,7 @@ export const PianoHighway: React.FC<PianoHighwayProps> = React.memo(({
           if (pc === 0) {
             const isMiddleC = k.midi === 60;
             ctx.strokeStyle = isMiddleC ? colors.middleC : colors.octaveLine;
-            ctx.lineWidth = isMiddleC ? 1.75 : 1.25;
+            ctx.lineWidth = isMiddleC ? 2.5 : 1.6;
           } else if (pc === 5) {
             // F boundary (separates the 2-black-key and 3-black-key groups)
             ctx.strokeStyle = colors.groupLine;
@@ -1365,11 +1385,11 @@ export const PianoHighway: React.FC<PianoHighwayProps> = React.memo(({
             ctx.textBaseline = 'top';
             ctx.fillStyle = isMiddleC
               ? curSettings.theme === 'studio'
-                ? 'rgba(217, 4, 41, 0.72)'
-                : 'rgba(255, 92, 117, 0.82)'
+                ? 'rgba(217, 4, 41, 0.9)'
+                : 'rgba(255, 92, 117, 0.96)'
               : curSettings.theme === 'studio'
-                ? 'rgba(14, 14, 20, 0.36)'
-                : 'rgba(255, 255, 255, 0.32)';
+                ? 'rgba(14, 14, 20, 0.52)'
+                : 'rgba(255, 255, 255, 0.54)';
             ctx.fillText(midiToName(k.midi), k.x + 4, 6);
             ctx.restore();
           }

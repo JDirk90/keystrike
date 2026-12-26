@@ -214,6 +214,7 @@ export function App() {
       if (valid.preferredDifficulty) {
         setPlayDifficulty(valid.preferredDifficulty);
       }
+      setHandMode(valid.preferredHandMode ?? 'both');
     })();
 
     midiInput.enableComputerKeyboard();
@@ -517,7 +518,7 @@ export function App() {
     setSelectedSongId(song.id);
     setActiveSong(song);
     setMode(selectedMode);
-    setHandMode('both');
+    if (duet) setHandMode('both');
     setTempo(initialTempo);
     setWasAssisted(initialTempo < 0.99);
     setCompletionModal(null);
@@ -538,6 +539,7 @@ export function App() {
   const handleStartPractice = (exercise: PracticeExercise, selectedMode: GameMode) => {
     setShowPracticeModal(false);
     setPlayDifficulty('expert');
+    setHandMode('both');
     handlePlaySong(exercise.song, selectedMode, null);
   };
 
@@ -595,6 +597,16 @@ export function App() {
     const chosen = profiles.find((p) => p.id === id);
     if (chosen) {
       setPlayDifficulty(chosen.preferredDifficulty ?? 'medium');
+      setHandMode(chosen.preferredHandMode ?? 'both');
+    }
+  };
+
+  const handleChangeHandMode = (hm: HandMode) => {
+    setHandMode(hm);
+    if (activeProfile && activeProfile.preferredHandMode !== hm) {
+      const updated: PlayerProfile = { ...activeProfile, preferredHandMode: hm };
+      setProfiles((prev) => prev.map((p) => (p.id === updated.id ? updated : p)));
+      saveProfile(updated).catch(() => undefined);
     }
   };
 
@@ -1117,14 +1129,14 @@ export function App() {
                     className={handMode === 'left' ? 'active left' : ''}
                     onClick={() => {
                       if (playDifficulty !== 'easy') setWasAssisted(true);
-                      setHandMode('left');
+                      handleChangeHandMode('left');
                     }}
                   >
                     L
                   </button>
                   <button
                     className={handMode === 'both' ? 'active' : ''}
-                    onClick={() => setHandMode('both')}
+                    onClick={() => handleChangeHandMode('both')}
                   >
                     Both
                   </button>
@@ -1132,7 +1144,7 @@ export function App() {
                     className={handMode === 'right' ? 'active right' : ''}
                     onClick={() => {
                       if (playDifficulty !== 'easy') setWasAssisted(true);
-                      setHandMode('right');
+                      handleChangeHandMode('right');
                     }}
                   >
                     R
@@ -1191,6 +1203,8 @@ export function App() {
             selectedId={selectedSongId}
             onSelectSong={setSelectedSongId}
             playDifficulty={playDifficulty}
+            handMode={handMode}
+            onChangeHandMode={handleChangeHandMode}
             duet={duet}
             onChangeDuetDifficulty={(side, diff) =>
               setDuet((prev) =>
