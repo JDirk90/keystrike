@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowLeft,
+  BookOpen,
   CheckCircle2,
   ChevronLeft,
   ChevronRight,
@@ -14,13 +15,14 @@ import {
   Play,
   Plus,
   RotateCcw,
-  SlidersHorizontal,
+  Settings,
   Sparkles,
   Star,
   Sun,
   Target,
   Trophy,
   Users,
+  X,
   Zap,
 } from 'lucide-react';
 import type {
@@ -62,6 +64,7 @@ import {
   loadPackSettings,
   loadProfiles,
   loadSettings,
+  NOTE_PALETTES,
   saveActiveProfileId,
   saveHighScore,
   saveImportedSong,
@@ -77,6 +80,7 @@ import { ProfileModal } from './components/ProfileModal';
 import { SoundModal } from './components/SoundModal';
 import { PracticeModal } from './components/PracticeModal';
 import { DuetModal } from './components/DuetModal';
+import { SheetMusicView } from './components/SheetMusicView';
 import type { PracticeExercise } from './engine/practiceExercises';
 import { ProgressBar } from './components/ProgressBar';
 import {
@@ -136,7 +140,7 @@ export function App() {
 
   // Navigation & library state
   const [view, setView] = useState<'welcome' | 'library' | 'play'>('welcome');
-  const [groupBy, setGroupBy] = useState<'tier' | 'pack'>('tier');
+  const [groupBy, setGroupBy] = useState<'favorites' | 'pack' | 'tier'>('pack');
   const [selectedSongId, setSelectedSongId] = useState<string | null>(null);
   const [toast, setToast] = useState<{ ok: boolean; text: string } | null>(null);
   const [syncingPc, setSyncingPc] = useState(false);
@@ -176,6 +180,7 @@ export function App() {
   const [showDuetModal, setShowDuetModal] = useState(false);
   const [duet, setDuet] = useState<DuetConfig | null>(null);
   const [showPracticePanel, setShowPracticePanel] = useState(false);
+  const [showSheetMusic, setShowSheetMusic] = useState(false);
 
   // MIDI devices & activity
   const [midiDevices, setMidiDevices] = useState<MidiDeviceSummary[]>([]);
@@ -215,6 +220,7 @@ export function App() {
         setPlayDifficulty(valid.preferredDifficulty);
       }
       setHandMode(valid.preferredHandMode ?? 'both');
+      setGroupBy((valid.favoriteSongIds?.length ?? 0) > 0 ? 'favorites' : 'pack');
     })();
 
     midiInput.enableComputerKeyboard();
@@ -222,9 +228,6 @@ export function App() {
     if (midiInput.isWebMidiSupported()) {
       midiInput.connectUsbMidi().catch(() => undefined);
     }
-
-    const duetLeftProfile = duet ? profileMap.get(duet.leftProfileId) : undefined;
-  const duetRightProfile = duet ? profileMap.get(duet.rightProfileId) : undefined;
 
   return () => {
       unsubDevices();
@@ -258,9 +261,6 @@ export function App() {
     };
     document.addEventListener('visibilitychange', onVisibility);
 
-    const duetLeftProfile = duet ? profileMap.get(duet.leftProfileId) : undefined;
-  const duetRightProfile = duet ? profileMap.get(duet.rightProfileId) : undefined;
-
   return () => {
       cancelled = true;
       document.removeEventListener('visibilitychange', onVisibility);
@@ -275,15 +275,21 @@ export function App() {
       if (tag === 'INPUT' || tag === 'TEXTAREA') return;
       if (e.code === 'Space') {
         e.preventDefault();
-        setIsPlaying((p) => !p);
+        if (showPracticePanel) {
+          setShowPracticePanel(false);
+          setIsPlaying(true);
+        } else {
+          setIsPlaying((p) => !p);
+        }
+      } else if (e.code === 'Escape' && showPracticePanel && !showMidiModal && !showSoundModal) {
+        e.preventDefault();
+        setShowPracticePanel(false);
+        setIsPlaying(true);
       }
     };
     window.addEventListener('keydown', onKey);
-    const duetLeftProfile = duet ? profileMap.get(duet.leftProfileId) : undefined;
-  const duetRightProfile = duet ? profileMap.get(duet.rightProfileId) : undefined;
-
   return () => window.removeEventListener('keydown', onKey);
-  }, [view, mode]);
+  }, [view, mode, showPracticePanel, showMidiModal, showSoundModal]);
 
   // Once you have imported your own song library, show only your songs (fallback to built-in starters if empty)
   const allSongs = useMemo(() => {
@@ -551,6 +557,7 @@ export function App() {
     setMode('freeplay');
     setCompletionModal(null);
     setShowPracticePanel(false);
+    setShowSheetMusic(false);
     setSeekTrigger(null);
     setCurrentTime(0);
     setView('play');
@@ -598,7 +605,18 @@ export function App() {
     if (chosen) {
       setPlayDifficulty(chosen.preferredDifficulty ?? 'medium');
       setHandMode(chosen.preferredHandMode ?? 'both');
+      setGroupBy((chosen.favoriteSongIds?.length ?? 0) > 0 ? 'favorites' : 'pack');
     }
+  };
+
+  const handleToggleFavorite = (songId: string) => {
+    if (!activeProfile) return;
+    const current = activeProfile.favoriteSongIds ?? [];
+    const exists = current.includes(songId);
+    const nextFavs = exists ? current.filter((id) => id !== songId) : [...current, songId];
+    const updated: PlayerProfile = { ...activeProfile, favoriteSongIds: nextFavs };
+    setProfiles((prev) => prev.map((p) => (p.id === updated.id ? updated : p)));
+    saveProfile(updated).catch(() => undefined);
   };
 
   const handleChangeHandMode = (hm: HandMode) => {
@@ -871,11 +889,11 @@ export function App() {
 
             <nav className="mode-tabs">
               <button
-                className={`skew-tab ${groupBy === 'tier' ? 'active' : ''}`}
-                onClick={() => setGroupBy('tier')}
+                className={`skew-tab ${groupBy === 'favorites' ? 'active' : ''}`}
+                onClick={() => setGroupBy('favorites')}
               >
                 <span>
-                  <Zap size={14} fill="currentColor" /> Tiers
+                  <Star size={14} fill={groupBy === 'favorites' ? 'currentColor' : 'none'} /> Favorites
                 </span>
               </button>
               <button
@@ -886,6 +904,15 @@ export function App() {
                   <Layers size={14} /> Packs
                 </span>
               </button>
+              <button
+                className={`skew-tab ${groupBy === 'tier' ? 'active' : ''}`}
+                onClick={() => setGroupBy('tier')}
+              >
+                <span>
+                  <Zap size={14} fill="currentColor" /> Tiers
+                </span>
+              </button>
+              <span className="nav-tabs-divider" aria-hidden="true" />
               <button
                 className={`skew-tab ${duet ? 'active duet-active' : ''}`}
                 onClick={() => setShowDuetModal(true)}
@@ -976,8 +1003,8 @@ export function App() {
       ) : (
         <header className="stage-hud">
           <div className="hud-left">
-            <button className="icon-btn hud-btn" onClick={handleBackToLibrary} title="Setlist">
-              <ArrowLeft size={22} />
+            <button className="icon-btn hud-btn hud-back-btn" onClick={handleBackToLibrary} title="Setlist" aria-label="Back to songs">
+              <ArrowLeft size={26} />
             </button>
             <div className="hud-song-info">
               <strong>{mode === 'freeplay' ? 'FREE JAM' : activeSong?.title}</strong>
@@ -987,10 +1014,10 @@ export function App() {
                     ? `${INSTRUMENTS[activeInstrument].icon} Piano`
                     : `${INSTRUMENTS[activeInstrument].icon} ${INSTRUMENTS[activeInstrument].label} · Keys A–L`
                   : mode === 'listen'
-                    ? `🎧 Listen · ${duet ? `Duet` : PLAY_DIFFICULTY_INFO[playDifficulty].label}`
+                    ? `🎧 Listen · ${duet ? `Duet` : PLAY_DIFFICULTY_INFO[playDifficulty].label}${showSheetMusic ? ' · Sheet' : ''}`
                     : duet && duetLeftProfile && duetRightProfile
-                      ? `🔴 ${duetLeftProfile.name} (${PLAY_DIFFICULTY_INFO[duet.leftDifficulty].short}) · 🔵 ${duetRightProfile.name} (${PLAY_DIFFICULTY_INFO[duet.rightDifficulty].short})${mode === 'wait' ? ' · Wait' : ''}`
-                      : `${activeProfile?.avatar ?? ''} ${INSTRUMENTS[activeInstrument].icon} ${PLAY_DIFFICULTY_INFO[playDifficulty].label}${mode === 'wait' ? ' · Wait' : ''}`}
+                      ? `🔴 ${duetLeftProfile.name} (${PLAY_DIFFICULTY_INFO[duet.leftDifficulty].short}) · 🔵 ${duetRightProfile.name} (${PLAY_DIFFICULTY_INFO[duet.rightDifficulty].short})${mode === 'wait' ? ' · Wait' : ''}${showSheetMusic ? ' · Sheet' : ''}`
+                      : `${activeProfile?.avatar ?? ''} ${PLAY_DIFFICULTY_INFO[playDifficulty].label}${mode === 'wait' ? ' · Wait' : ''}${handMode === 'left' ? ' · Left Hand' : handMode === 'right' ? ' · Right Hand' : ''}${showSheetMusic ? ' · Sheet' : ''}`}
               </span>
             </div>
           </div>
@@ -998,7 +1025,7 @@ export function App() {
           <div className="hud-center">
             {mode !== 'freeplay' && (
               <div className="hud-controls-group">
-                {/* Transport: restart, previous section, play/pause, next section */}
+                {/* Transport: restart, previous section, play/pause (inspect notes cleanly), next section */}
                 <div className="hud-transport">
                   <button
                     className="icon-btn hud-btn"
@@ -1006,6 +1033,7 @@ export function App() {
                       // Restart = the whole song from the beginning (also leaves section practice)
                       setPractice(null);
                       setCompletionModal(null);
+                      setShowPracticePanel(false);
                       setWasAssisted(tempo < 0.99);
                       setSeekTrigger(null);
                       setCurrentTime(0);
@@ -1030,8 +1058,14 @@ export function App() {
                     className="icon-btn hud-btn primary"
                     onClick={() => {
                       audioSynth.unlock();
-                      setIsPlaying((p) => !p);
+                      if (showPracticePanel) {
+                        setShowPracticePanel(false);
+                        setIsPlaying(true);
+                      } else {
+                        setIsPlaying((p) => !p);
+                      }
                     }}
+                    title={isPlaying ? 'Pause (keeps notes visible)' : 'Play'}
                     aria-label={isPlaying ? 'Pause' : 'Play'}
                   >
                     {isPlaying ? <Pause size={22} /> : <Play size={22} fill="currentColor" />}
@@ -1121,54 +1155,41 @@ export function App() {
               )
             )}
 
-            {mode !== 'freeplay' && (
+            {mode === 'freeplay' ? (
               <>
-                {!duet && (
-                <div className="segmented-control hand-ctrl hud-hand-ctrl">
-                  <button
-                    className={handMode === 'left' ? 'active left' : ''}
-                    onClick={() => {
-                      if (playDifficulty !== 'easy') setWasAssisted(true);
-                      handleChangeHandMode('left');
-                    }}
-                  >
-                    L
-                  </button>
-                  <button
-                    className={handMode === 'both' ? 'active' : ''}
-                    onClick={() => handleChangeHandMode('both')}
-                  >
-                    Both
-                  </button>
-                  <button
-                    className={handMode === 'right' ? 'active right' : ''}
-                    onClick={() => {
-                      if (playDifficulty !== 'easy') setWasAssisted(true);
-                      handleChangeHandMode('right');
-                    }}
-                  >
-                    R
-                  </button>
-                </div>
-                )}
-
                 <button
-                  className={`icon-btn hud-btn ${showPracticePanel ? 'active' : ''}`}
-                  onClick={() => setShowPracticePanel((v) => !v)}
-                  title="Display & Click"
+                  className="icon-btn hud-btn"
+                  onClick={() => setShowSoundModal(true)}
+                  title="Sound"
                 >
-                  <SlidersHorizontal size={22} />
+                  <Music size={21} />
+                </button>
+                <button
+                  className={`icon-btn hud-btn ${isHardwareConnected ? 'midi-ok' : ''}`}
+                  onClick={() => setShowMidiModal(true)}
+                  title="Piano Setup"
+                >
+                  <Piano size={22} />
                 </button>
               </>
+            ) : (
+              <button
+                className={`icon-btn hud-btn ${showPracticePanel ? 'active' : ''}`}
+                onClick={() => {
+                  if (showPracticePanel) {
+                    setShowPracticePanel(false);
+                    setIsPlaying(true);
+                  } else {
+                    setIsPlaying(false);
+                    setShowPracticePanel(true);
+                  }
+                }}
+                title="Settings & Pause Menu"
+                aria-label="Settings"
+              >
+                <Settings size={22} />
+              </button>
             )}
-
-            <button
-              className={`icon-btn hud-btn ${isHardwareConnected ? 'midi-ok' : ''}`}
-              onClick={() => setShowMidiModal(true)}
-              title="MIDI"
-            >
-              <Piano size={22} />
-            </button>
           </div>
         </header>
       )}
@@ -1202,6 +1223,8 @@ export function App() {
             groupBy={groupBy}
             selectedId={selectedSongId}
             onSelectSong={setSelectedSongId}
+            favoriteIds={activeProfile?.favoriteSongIds ?? []}
+            onToggleFavorite={handleToggleFavorite}
             playDifficulty={playDifficulty}
             handMode={handMode}
             onChangeHandMode={handleChangeHandMode}
@@ -1257,46 +1280,351 @@ export function App() {
               onStatsUpdate={setStats}
               onSongComplete={handleSongComplete}
               onMidiActivity={setLastMidiActivity}
+              onTogglePlay={() => {
+                audioSynth.unlock();
+                setIsPlaying(false);
+                setShowPracticePanel(true);
+              }}
             />
 
-            {showPracticePanel && (
-              <div className="practice-popover">
-                <div className="popover-grid-btns">
-                  <button
-                    className={`pill-toggle ${settings.metronome ? 'active' : ''}`}
-                    onClick={() => updateSettings({ metronome: !settings.metronome })}
-                  >
-                    Click: {settings.metronome ? 'ON' : 'OFF'}
-                  </button>
+            {showSheetMusic && activeSong && mode !== 'freeplay' && (
+              <SheetMusicView
+                song={activeSong}
+                handMode={handMode}
+                playDifficulty={playDifficulty}
+                duetDifficulties={
+                  duet ? { left: duet.leftDifficulty, right: duet.rightDifficulty } : null
+                }
+                littleHands={
+                  duet
+                    ? Boolean(duetLeftProfile?.littleHands)
+                    : Boolean(activeProfile?.littleHands)
+                }
+                rightLittleHands={duet ? Boolean(duetRightProfile?.littleHands) : undefined}
+                settings={settings}
+                currentTime={currentTime}
+                isWaiting={isWaiting}
+                onSeek={handleSeek}
+                onOpenPauseMenu={() => {
+                  audioSynth.unlock();
+                  setIsPlaying(false);
+                  setShowPracticePanel(true);
+                }}
+              />
+            )}
 
-                  <button
-                    className={`pill-toggle ${settings.countIn !== false ? 'active' : ''}`}
-                    onClick={() => updateSettings({ countIn: settings.countIn === false })}
-                  >
-                    Count-In: {settings.countIn !== false ? 'ON' : 'OFF'}
-                  </button>
+            {showPracticePanel && mode !== 'freeplay' && (
+              <div
+                className="pause-backdrop"
+                onClick={() => {
+                  audioSynth.unlock();
+                  setShowPracticePanel(false);
+                  setIsPlaying(true);
+                }}
+              >
+                <div className="pause-modal" onClick={(e) => e.stopPropagation()}>
+                  <div className="pause-modal-head">
+                    <div className="pause-modal-title">
+                      <h2>{activeSong?.title ?? 'Paused'}</h2>
+                      <span className="pause-modal-time">
+                        {formatDuration(currentTime)} / {formatDuration(duration)}
+                      </span>
+                    </div>
+                    <button
+                      type="button"
+                      className="icon-btn pause-close-btn"
+                      onClick={() => {
+                        audioSynth.unlock();
+                        setShowPracticePanel(false);
+                        setIsPlaying(true);
+                      }}
+                      aria-label="Resume"
+                    >
+                      <X size={20} />
+                    </button>
+                  </div>
 
-                  <button
-                    className={`pill-toggle ${settings.showNoteLabels ? 'active' : ''}`}
-                    onClick={() => updateSettings({ showNoteLabels: !settings.showNoteLabels })}
-                  >
-                    Labels: {settings.showNoteLabels ? 'ON' : 'OFF'}
-                  </button>
+                  <div className="pause-modal-body">
+                    {/* GROUP 1: PLAY SETUP */}
+                    <div className="pause-section">
+                      <div className="pause-grid-2">
+                        <div className="pause-field">
+                          <span className="pause-label">Mode</span>
+                          <div className="segmented-control pause-seg pause-seg-3">
+                            {(
+                              [
+                                { id: 'wait', label: 'Wait' },
+                                { id: 'arcade', label: 'Play' },
+                                { id: 'listen', label: 'Listen' },
+                              ] as const
+                            ).map((m) => (
+                              <button
+                                key={m.id}
+                                type="button"
+                                className={mode === m.id ? 'active' : ''}
+                                onClick={() => {
+                                  if (m.id !== 'arcade' || mode !== 'arcade') setWasAssisted(true);
+                                  setMode(m.id);
+                                }}
+                              >
+                                {m.label}
+                              </button>
+                            ))}
+                          </div>
+                        </div>
 
-                  {(() => {
-                    const byNote = shouldUseRainbow(settings.noteColorMode, playDifficulty, mode);
-                    const duetLeftProfile = duet ? profileMap.get(duet.leftProfileId) : undefined;
-  const duetRightProfile = duet ? profileMap.get(duet.rightProfileId) : undefined;
+                        <div className="pause-field">
+                          <span className="pause-label">View</span>
+                          <div className="segmented-control pause-seg pause-seg-2">
+                            <button
+                              type="button"
+                              className={!showSheetMusic ? 'active' : ''}
+                              onClick={() => setShowSheetMusic(false)}
+                            >
+                              Falling Notes
+                            </button>
+                            <button
+                              type="button"
+                              className={showSheetMusic ? 'active' : ''}
+                              onClick={() => setShowSheetMusic(true)}
+                            >
+                              <BookOpen size={14} /> Sheet
+                            </button>
+                          </div>
+                        </div>
+                      </div>
 
-  return (
+                      {!duet ? (
+                        <div className="pause-grid-2">
+                          <div className="pause-field">
+                            <span className="pause-label">Hands</span>
+                            <div className="segmented-control hand-ctrl pause-seg pause-seg-3">
+                              <button
+                                type="button"
+                                className={handMode === 'left' ? 'active left' : ''}
+                                onClick={() => {
+                                  if (playDifficulty !== 'easy') setWasAssisted(true);
+                                  handleChangeHandMode('left');
+                                }}
+                              >
+                                Left
+                              </button>
+                              <button
+                                type="button"
+                                className={handMode === 'both' ? 'active' : ''}
+                                onClick={() => handleChangeHandMode('both')}
+                              >
+                                Both
+                              </button>
+                              <button
+                                type="button"
+                                className={handMode === 'right' ? 'active right' : ''}
+                                onClick={() => {
+                                  if (playDifficulty !== 'easy') setWasAssisted(true);
+                                  handleChangeHandMode('right');
+                                }}
+                              >
+                                Right
+                              </button>
+                            </div>
+                          </div>
+
+                          <div className="pause-field">
+                            <span className="pause-label">Difficulty</span>
+                            <div className="pause-diff-pills">
+                              {(['easy', 'medium', 'hard', 'expert'] as const).map((d) => (
+                                <button
+                                  key={d}
+                                  type="button"
+                                  className={`duet-diff-btn d-${d} ${playDifficulty === d ? 'active' : ''}`}
+                                  onClick={() => handleChangePlayDifficulty(d)}
+                                >
+                                  {PLAY_DIFFICULTY_INFO[d].short}
+                                </button>
+                              ))}
+                            </div>
+                          </div>
+                        </div>
+                      ) : (
+                        <div className="pause-duet-diffs">
+                          <div className="pause-duet-row">
+                            <span className="pause-duet-who">
+                              <i className="duet-dot red" /> {duetLeftProfile?.name ?? 'Left'}
+                            </span>
+                            <div className="pause-diff-pills">
+                              {(['easy', 'medium', 'hard', 'expert'] as const).map((d) => (
+                                <button
+                                  key={d}
+                                  type="button"
+                                  className={`duet-diff-btn d-${d} ${duet.leftDifficulty === d ? 'active' : ''}`}
+                                  onClick={() => setDuet((prev) => (prev ? { ...prev, leftDifficulty: d } : null))}
+                                >
+                                  {PLAY_DIFFICULTY_INFO[d].short}
+                                </button>
+                              ))}
+                            </div>
+                          </div>
+                          <div className="pause-duet-row">
+                            <span className="pause-duet-who">
+                              <i className="duet-dot blue" /> {duetRightProfile?.name ?? 'Right'}
+                            </span>
+                            <div className="pause-diff-pills">
+                              {(['easy', 'medium', 'hard', 'expert'] as const).map((d) => (
+                                <button
+                                  key={d}
+                                  type="button"
+                                  className={`duet-diff-btn d-${d} ${duet.rightDifficulty === d ? 'active' : ''}`}
+                                  onClick={() => setDuet((prev) => (prev ? { ...prev, rightDifficulty: d } : null))}
+                                >
+                                  {PLAY_DIFFICULTY_INFO[d].short}
+                                </button>
+                              ))}
+                            </div>
+                          </div>
+                        </div>
+                      )}
+                    </div>
+
+                    <div className="pause-divider" />
+
+                    {/* GROUP 2: LOOK & SOUND */}
+                    <div className="pause-section">
+                      <div className="pause-grid-2">
+                        <div className="pause-field">
+                          <span className="pause-label">On Notes</span>
+                          <div className="segmented-control pause-seg pause-seg-3">
+                            {(['finger', 'letter', 'off'] as const).map((opt) => {
+                              const cur = settings.noteDisplay ?? 'finger';
+                              const label = opt === 'finger' ? 'Finger' : opt === 'letter' ? 'Letter' : 'Off';
+                              return (
+                                <button
+                                  key={opt}
+                                  type="button"
+                                  className={cur === opt ? 'active' : ''}
+                                  onClick={() => updateSettings({ noteDisplay: opt })}
+                                >
+                                  {label}
+                                </button>
+                              );
+                            })}
+                          </div>
+                        </div>
+
+                        <div className="pause-field">
+                          <span className="pause-label">Note Colors</span>
+                          {(() => {
+                            const byNote = shouldUseRainbow(settings.noteColorMode, playDifficulty, mode);
+                            return (
+                              <div className="segmented-control pause-seg pause-seg-2">
+                                <button
+                                  type="button"
+                                  className={!byNote ? 'active' : ''}
+                                  onClick={() => updateSettings({ noteColorMode: 'hands' })}
+                                >
+                                  By Hand
+                                </button>
+                                <button
+                                  type="button"
+                                  className={byNote ? 'active' : ''}
+                                  onClick={() => updateSettings({ noteColorMode: 'rainbow' })}
+                                >
+                                  By Note
+                                </button>
+                              </div>
+                            );
+                          })()}
+                        </div>
+                      </div>
+
+                      {!shouldUseRainbow(settings.noteColorMode, playDifficulty, mode) && (
+                        <div className="pause-field">
+                          <span className="pause-label">Color Scheme</span>
+                          <div className="pause-palette-grid">
+                            {(['phantom', 'emerald', 'frost', 'sunset', 'galaxy', 'aurora'] as const).map((pid) => {
+                              const pal = NOTE_PALETTES[pid];
+                              const cur = settings.notePalette ?? 'phantom';
+                              return (
+                                <button
+                                  key={pid}
+                                  type="button"
+                                  className={`popover-pal-btn ${cur === pid ? 'selected' : ''}`}
+                                  onClick={() => updateSettings({ notePalette: pid })}
+                                >
+                                  <span className="pal-swatches">
+                                    <i style={{ background: pal.leftFill }} />
+                                    <i style={{ background: pal.rightFill }} />
+                                  </span>
+                                  <span>{pal.label}</span>
+                                </button>
+                              );
+                            })}
+                          </div>
+                        </div>
+                      )}
+
+                      <div className="pause-toggles-row">
+                        <button
+                          type="button"
+                          className={`pause-toggle-chip ${settings.metronome ? 'active' : ''}`}
+                          onClick={() => updateSettings({ metronome: !settings.metronome })}
+                        >
+                          <span className="pause-toggle-dot" />
+                          Click
+                        </button>
+                        <button
+                          type="button"
+                          className={`pause-toggle-chip ${settings.countIn !== false ? 'active' : ''}`}
+                          onClick={() => updateSettings({ countIn: settings.countIn === false })}
+                        >
+                          <span className="pause-toggle-dot" />
+                          Count-In
+                        </button>
+                        <button
+                          type="button"
+                          className={`pause-toggle-chip ${settings.backingHandAudio ? 'active' : ''}`}
+                          onClick={() => updateSettings({ backingHandAudio: !settings.backingHandAudio })}
+                        >
+                          <span className="pause-toggle-dot" />
+                          Fill-In Notes
+                        </button>
+                      </div>
+                    </div>
+                  </div>
+
+                  {/* FOOTER: SUBTLE SHORTCUTS + BIG RESUME */}
+                  <div className="pause-modal-footer">
+                    <div className="pause-footer-tools">
                       <button
-                        className="pill-toggle"
-                        onClick={() => updateSettings({ noteColorMode: byNote ? 'hands' : 'rainbow' })}
+                        type="button"
+                        className="pause-tool-btn"
+                        onClick={() => setShowMidiModal(true)}
                       >
-                        Colors: {byNote ? 'By Note' : 'By Hand'}
+                        <span className={`status-dot ${isHardwareConnected ? 'on' : ''}`} />
+                        <Piano size={16} />
+                        <span>Piano</span>
                       </button>
-                    );
-                  })()}
+                      <button
+                        type="button"
+                        className="pause-tool-btn"
+                        onClick={() => setShowSoundModal(true)}
+                      >
+                        <Music size={16} />
+                        <span>Sound</span>
+                      </button>
+                    </div>
+
+                    <button
+                      type="button"
+                      className="btn-primary pause-resume-btn"
+                      onClick={() => {
+                        audioSynth.unlock();
+                        setShowPracticePanel(false);
+                        setIsPlaying(true);
+                      }}
+                    >
+                      <Play size={18} fill="currentColor" /> Resume
+                    </button>
+                  </div>
                 </div>
               </div>
             )}
@@ -1328,10 +1656,7 @@ export function App() {
                           setCompletionModal(null);
                           handlePlaySong(activeSong, 'wait', { ...r.section, index: r.index });
                         };
-                        const duetLeftProfile = duet ? profileMap.get(duet.leftProfileId) : undefined;
-  const duetRightProfile = duet ? profileMap.get(duet.rightProfileId) : undefined;
-
-  return (
+                      return (
                           <div className="results-sections">
                             <div className="results-section-strip">
                               {secs.map((r) => (
@@ -1512,10 +1837,7 @@ export function App() {
                         setCompletionModal(null);
                         handlePlaySong(activeSong, mode, { ...r.section, index: r.index });
                       };
-                      const duetLeftProfile = duet ? profileMap.get(duet.leftProfileId) : undefined;
-  const duetRightProfile = duet ? profileMap.get(duet.rightProfileId) : undefined;
-
-  return (
+                    return (
                         <div className="results-sections">
                           <div className="results-section-strip">
                             {secs.map((r) => (
@@ -1547,10 +1869,7 @@ export function App() {
                       const st = completionModal.stats;
                       const avgMs = (st.timingSumMs ?? 0) / Math.max(1, st.timedHits ?? 1);
                       const pos = Math.max(-1, Math.min(1, avgMs / 120)); // full scale = 120 ms either way
-                      const duetLeftProfile = duet ? profileMap.get(duet.leftProfileId) : undefined;
-  const duetRightProfile = duet ? profileMap.get(duet.rightProfileId) : undefined;
-
-  return (
+                    return (
                         <div className="timing-summary">
                           <div className="timing-meter" title={`${Math.round(avgMs)} ms`}>
                             <span>Early</span>

@@ -7,6 +7,7 @@ export type Difficulty = 'Beginner' | 'Easy' | 'Intermediate' | 'Challenge' | 'C
 export type HitJudgment = 'perfect' | 'great' | 'good' | 'miss';
 export type KeyboardRangeMode = 'auto' | '88';
 export type KeyboardSize = 88 | 76 | 61 | 49;
+export type NoteDisplayMode = 'finger' | 'letter' | 'off';
 export type NoteColorMode = 'auto' | 'hands' | 'rainbow';
 export type InstrumentId =
   | 'piano'
@@ -87,7 +88,7 @@ export interface SongData {
   addedAt: number;
 }
 
-export type NotePaletteId = 'phantom' | 'frost' | 'hyrule' | 'neonpop' | 'sunset' | 'galaxy';
+export type NotePaletteId = 'phantom' | 'emerald' | 'frost' | 'hyrule' | 'neonpop' | 'sunset' | 'galaxy' | 'aurora';
 export type SparkStyle = 'sparks' | 'stars' | 'hearts' | 'confetti' | 'fire';
 
 export interface PlayerProfile {
@@ -99,6 +100,7 @@ export interface PlayerProfile {
   sparkStyle?: SparkStyle;
   preferredDifficulty?: PlayDifficulty;
   preferredHandMode?: HandMode; // remembered L / Both / R preference until changed
+  favoriteSongIds?: string[]; // per-player favorited song IDs
   soundChoice?: InstrumentId; // the player's pick in the Sound menu; undefined = each song's own sound
   littleHands?: boolean; // ✋ Little Hands: no chords or holds wider than a 5th (see engine/handReach.ts)
   badge?: string;
@@ -188,9 +190,12 @@ export interface AppSettings {
   backingHandAudio: boolean; // play muted hand / demo notes via Web Audio or USB MIDI
   metronome: boolean;
   showNoteLabels: boolean;
+  showFingers?: boolean; // legacy (superseded by noteDisplay)
+  noteDisplay?: NoteDisplayMode; // what rides on falling notes: 'finger' (default), 'letter', or 'off'
   keyboardRange: KeyboardRangeMode;
   keyboardSize?: KeyboardSize; // physical keys on connected keyboard (default 88; smaller keyboards auto-fit)
   noteColorMode?: NoteColorMode;
+  notePalette?: NotePaletteId; // hand-color scheme: phantom (red/cyan), emerald (teal/blue), frost, hyrule, sunset, galaxy
   rolandMidiChannel?: number; // 4 = Roland FP-30X/NUVOLA-GX live part, 1 = standard GM
   bleLatencyMs?: number; // 0..80 ms compensation applied to Bluetooth MIDI hits (default 20)
   usbLatencyMs?: number; // 0..80 ms compensation applied to USB MIDI hits (default 0)

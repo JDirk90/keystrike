@@ -3,6 +3,72 @@
   "intro": "What changed in each version, and why. Newest first. The Word copy is rebuilt from docs/change-log.json with: npm run docs",
   "entries": [
     {
+      "version": "v26",
+      "date": "2026-12-31",
+      "status": "Shipped: KeyStrike.apk rebuilt, deployed to Netlify, and pushed to GitHub.",
+      "sections": [
+        {
+          "heading": "Per-player Favorites tab & star button on song graphic",
+          "what": [
+            "Reordered the top bar to Favorites | Packs | Tiers | Duet | Practice | Jam.",
+            "Added a Favorite star button on the top-right of each song's graphic (beside duration/BPM) that toggles on/off in gold and saves per player profile (favoriteSongIds).",
+            "When a player logs in or switches profiles, Favorites opens automatically if they have at least one favorite; otherwise Packs opens by default.",
+            "Added a remembered A–Z | Pack | Tier sort bar inside Favorites (with foldable pack/tier headers)."
+          ],
+          "why": [
+            "With 150+ songs (and more coming from Tsumugi/Songscription), players need a fast, personal place to find their go-to songs without scrolling through every pack."
+          ],
+          "notes": []
+        },
+        {
+          "heading": "Sheet Music View with moving playhead",
+          "what": [
+            "Added a one-tap Sheet Music View toggle (book icon) on the in-song top bar, rendering a clean Treble + Bass Grand Staff via VexFlow matching your chosen difficulty, hand mode, Duet, and Little Hands settings.",
+            "Includes a live vertical playhead sweeping smoothly across each measure in sync with Play, Wait, and Listen modes, automatic smooth scrolling to follow playback, and tap-any-measure seeking."
+          ],
+          "why": [
+            "Jaden liked Songscription's clean sheet music view with a moving progress bar as a separate view from the falling-notes highway."
+          ],
+          "notes": []
+        },
+        {
+          "heading": "Whole-song ergonomic finger numbers (1–5)",
+          "what": [
+            "Built a whole-song dynamic-programming piano fingering solver (src/engine/fingering.ts) that plans ahead for scale thumb-under crossings, resets cleanly after musical rests, picks authentic chord grips (1-3-5, 1-2-4-5, 1-5), avoids thumb/pinky on black keys, and adapts finger spans for Little Hands.",
+            "Replaced separate Labels and Fingers toggles in the in-song settings with one clean 3-way 'On Notes: Finger | Letter | Off' toggle (Finger is default; both Finger numbers and Note letters sit directly on the notes in the same clean, larger bold font with no box behind them, while C and Middle C landmarks always stay visible on the piano keys below)."
+          ],
+          "why": [
+            "Seeing which finger should press each key helps learners build proper hand technique instead of poking keys with one finger."
+          ],
+          "notes": []
+        },
+        {
+          "heading": "Upgraded rounded 3D piano keys & 3-octave minimum width",
+          "what": [
+            "Redesigned the on-screen piano keyboard in PianoHighway.tsx with softly rounded bottom corners and subtle ivory shading on white keys, plus realistic 3D beveled black keys with raised slate top faces, angled front lips, and soft cast shadows.",
+            "Raised the auto-zoom keyboard minimum width from 2 octaves to 3 octaves (36 semitones) centered on the song's notes so keys stay slender and naturally proportioned on narrow-range songs."
+          ],
+          "why": [
+            "Gives the virtual keyboard a cleaner, more tactile 3D look inspired by Songscription, and stops keys from looking short and chunky on smaller-range songs."
+          ],
+          "notes": []
+        },
+        {
+          "heading": "Slim top bar & unified Pause and Settings screen",
+          "what": [
+            "Simplified the in-song top bar down to essentials: Back & Song Title on the left, Restart / Section Jumps / Pause / Tempo (- 100% +) in the center, and Score (only when ranked) + Settings icon on the right.",
+            "Combined Pause and Settings into one clean centered overlay that opens whenever you tap anywhere on the falling-notes highway (or tap the Settings icon). Tapping the top-bar Pause button (or pressing Space) still pauses cleanly without opening the menu so you can study the notes unobstructed.",
+            "Inside Pause & Settings: Mode (Wait / Play / Listen), View (Falling Notes / Sheet Music), Hands (Left / Both / Right), Difficulty (Easy / Med / Hard / Expert — or Red & Blue difficulties in Duet), On Notes (Finger / Letter / Off), Note Colors (By Hand / By Note) with 6 Color Schemes (Classic, Emerald, Frost, Sunset, Galaxy, Aurora), Click / Count-In / Fill-In Notes toggles, plus compact Piano and Sound shortcuts in the footer beside Resume.",
+            "Added a soft upward glowing aura along the strike line right above the piano keys."
+          ],
+          "why": [
+            "Removes top-bar clutter while putting every song adjustment in one calm, spacious pause screen — and keeps a quick no-menu Pause button whenever you just want to freeze and inspect the notes."
+          ],
+          "notes": []
+        }
+      ]
+    },
+    {
       "version": "v25",
       "date": "2026-12-26",
       "status": "Shipped: KeyStrike.apk rebuilt, deployed to Netlify, and pushed to GitHub.",

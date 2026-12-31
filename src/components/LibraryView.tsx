@@ -50,9 +50,11 @@ interface LibraryViewProps {
   profiles: PlayerProfile[];
   activeProfileId: string;
   isAdmin: boolean;
-  groupBy: 'tier' | 'pack';
+  groupBy: 'favorites' | 'tier' | 'pack';
   selectedId: string | null;
   onSelectSong: (id: string | null) => void;
+  favoriteIds: string[];
+  onToggleFavorite: (songId: string) => void;
   playDifficulty: PlayDifficulty;
   handMode?: HandMode;
   onChangeHandMode?: (hm: HandMode) => void;
@@ -102,6 +104,8 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
   groupBy,
   selectedId,
   onSelectSong,
+  favoriteIds,
+  onToggleFavorite,
   playDifficulty,
   handMode = 'both',
   onChangeHandMode,
@@ -259,6 +263,75 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
     return [...names].sort((a, b) => Number(isCustom(a)) - Number(isCustom(b)) || compareAZ(a, b));
   }, [songs]);
 
+  const favoriteSet = useMemo(() => new Set(favoriteIds), [favoriteIds]);
+
+  const [favSort, setFavSort] = useState<'az' | 'pack' | 'tier'>(() => {
+    try {
+      const saved = localStorage.getItem('keystrike-fav-sort-v1');
+      if (saved === 'az' || saved === 'pack' || saved === 'tier') return saved;
+    } catch {
+      // ignore storage errors
+    }
+    return 'az';
+  });
+
+  const handleChangeFavSort = (next: 'az' | 'pack' | 'tier') => {
+    setFavSort(next);
+    try {
+      localStorage.setItem('keystrike-fav-sort-v1', next);
+    } catch {
+      // ignore storage errors
+    }
+  };
+
+  const favoriteSongs = useMemo(
+    () =>
+      filteredSongs
+        .filter((s) => favoriteSet.has(s.id))
+        .sort((a, b) => compareAZ(a.title, b.title)),
+    [filteredSongs, favoriteSet]
+  );
+
+  const favoriteTierGroups = useMemo(() => {
+    const scoreOf = new Map<string, number>();
+    for (const s of favoriteSongs) {
+      scoreOf.set(s.id, s.intensityMetrics?.rawScore ?? analyzeSongIntensity(s.notes, s.duration).rawScore);
+    }
+    const byTier = new Map<number, SongData[]>();
+    for (const s of favoriteSongs) {
+      const t = getTier(s);
+      if (!byTier.has(t)) byTier.set(t, []);
+      byTier.get(t)!.push(s);
+    }
+    return Array.from(byTier.keys())
+      .sort((a, b) => a - b)
+      .map((tier) => {
+        const list = byTier
+          .get(tier)!
+          .sort(
+            (a, b) =>
+              (scoreOf.get(a.id) ?? 0) - (scoreOf.get(b.id) ?? 0) || compareAZ(a.title, b.title)
+          );
+        return { tier, count: list.length, songs: list };
+      });
+  }, [favoriteSongs]);
+
+  const favoritePackGroups = useMemo(() => {
+    const byPack = new Map<string, SongData[]>();
+    for (const s of favoriteSongs) {
+      const pack = s.pack || 'Custom Songs';
+      if (!byPack.has(pack)) byPack.set(pack, []);
+      byPack.get(pack)!.push(s);
+    }
+    const isCustom = (name: string) => name === 'Custom Songs';
+    return Array.from(byPack.entries())
+      .sort(([a], [b]) => Number(isCustom(a)) - Number(isCustom(b)) || compareAZ(a, b))
+      .map(([packName, list]) => ({
+        packName,
+        songs: list.sort((a, b) => getTier(a) - getTier(b) || compareAZ(a.title, b.title)),
+      }));
+  }, [favoriteSongs]);
+
   // ---- Folding sections (tap a tier/pack header; Fold all / Unfold all buttons) ----
   const [folded, setFolded] = useState<Set<string>>(() => loadFoldedSections());
   const searching = searchQuery.trim().length > 0;
@@ -266,8 +339,14 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
     () =>
       groupBy === 'tier'
         ? tierGroups.map((g) => `tier:${g.tier}`)
-        : packGroups.map((g) => `pack:${g.packName}`),
-    [groupBy, tierGroups, packGroups]
+        : groupBy === 'pack'
+          ? packGroups.map((g) => `pack:${g.packName}`)
+          : favSort === 'tier'
+            ? favoriteTierGroups.map((g) => `fav-tier:${g.tier}`)
+            : favSort === 'pack'
+              ? favoritePackGroups.map((g) => `fav-pack:${g.packName}`)
+              : [],
+    [groupBy, tierGroups, packGroups, favSort, favoriteTierGroups, favoritePackGroups]
   );
   const updateFolded = (change: (next: Set<string>) => void) => {
     const next = new Set(folded);
@@ -427,7 +506,7 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
           </div>
 
           <span className="tier-count" style={{ marginLeft: 0 }}>
-            {filteredSongs.length}
+            {groupBy === 'favorites' ? favoriteSongs.length : filteredSongs.length}
           </span>
 
           <div className="admin-mini-tools">
@@ -500,8 +579,102 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
           </div>
         )}
 
+        {groupBy === 'favorites' && favoriteIds.length > 0 && (
+          <div className="fav-sort-bar">
+            <span className="fav-sort-label">Sort</span>
+            <div className="segmented-control fav-sort-seg">
+              {(
+                [
+                  { id: 'az', label: 'A–Z' },
+                  { id: 'pack', label: 'Pack' },
+                  { id: 'tier', label: 'Tier' },
+                ] as const
+              ).map((opt) => (
+                <button
+                  key={opt.id}
+                  type="button"
+                  className={favSort === opt.id ? 'active' : ''}
+                  onClick={() => handleChangeFavSort(opt.id)}
+                >
+                  {opt.label}
+                </button>
+              ))}
+            </div>
+          </div>
+        )}
+
         <div className={`setlist-scroll ${dragging ? 'drag-active' : ''}`}>
-          {filteredSongs.length === 0 ? (
+          {groupBy === 'favorites' ? (
+            favoriteSongs.length === 0 ? (
+              <div className="empty-state fav-empty-state">
+                <Star size={26} />
+                <span>
+                  {searching ? 'No favorites match' : 'No favorites yet — tap ★ on any song'}
+                </span>
+              </div>
+            ) : favSort === 'az' ? (
+              <div className="pack-group">
+                {favoriteSongs.map((s) => renderSongRow(s, true, true))}
+              </div>
+            ) : favSort === 'tier' ? (
+              favoriteTierGroups.map(({ tier, count, songs: allTierSongs }) => {
+                const beaten = allTierSongs.filter((s) => myBestBySong.has(s.id)).length;
+                const cleared = beaten > 0 && beaten === count;
+                const foldKey = `fav-tier:${tier}`;
+                const shut = isFolded(foldKey);
+                return (
+                  <section key={tier} className={`tier-block ${shut ? 'folded' : ''}`}>
+                    <div className="tier-ribbon foldable" {...renderRibbonProps(foldKey)}>
+                      <span className={`tier-tag ${getTierBand(tier)}`}>
+                        <span>
+                          <Zap size={12} fill="currentColor" /> T{tier}
+                        </span>
+                      </span>
+                      <h2 className="tier-title">{TIER_NAMES[tier]}</h2>
+                      <span className={`tier-count ${cleared ? 'cleared' : ''}`}>
+                        {cleared && <Star size={12} fill="currentColor" />}
+                        {beaten > 0 ? `${beaten} / ${count}` : count}
+                      </span>
+                      {!searching && <ChevronDown size={18} className="fold-chevron" />}
+                    </div>
+                    {!shut && (
+                      <div className="pack-group">
+                        {allTierSongs.map((s) => renderSongRow(s, false, true))}
+                      </div>
+                    )}
+                  </section>
+                );
+              })
+            ) : (
+              favoritePackGroups.map(({ packName, songs: packSongs }) => {
+                const meta = getPackMeta(packName);
+                const beaten = packSongs.filter((s) => myBestBySong.has(s.id)).length;
+                const cleared = beaten > 0 && beaten === packSongs.length;
+                const foldKey = `fav-pack:${packName}`;
+                const shut = isFolded(foldKey);
+                return (
+                  <section key={packName} className={`tier-block ${shut ? 'folded' : ''}`}>
+                    <div className="tier-ribbon foldable" {...renderRibbonProps(foldKey)}>
+                      <span className="pack-stripe pack-tint-bg" style={{ ...packColorVar(meta.color), width: 22, height: 6 }} />
+                      <h2 className="tier-title">
+                        {meta.icon} {meta.name}
+                      </h2>
+                      <span className={`tier-count ${cleared ? 'cleared' : ''}`}>
+                        {cleared && <Star size={12} fill="currentColor" />}
+                        {beaten > 0 ? `${beaten} / ${packSongs.length}` : packSongs.length}
+                      </span>
+                      {!searching && <ChevronDown size={18} className="fold-chevron" />}
+                    </div>
+                    {!shut && (
+                      <div className="pack-group">
+                        {packSongs.map((s) => renderSongRow(s, true))}
+                      </div>
+                    )}
+                  </section>
+                );
+              })
+            )
+          ) : filteredSongs.length === 0 ? (
             <div className="empty-state">No tracks match</div>
           ) : groupBy === 'tier' ? (
             tierGroups.map(({ tier, count, songs: allTierSongs }) => {
@@ -595,9 +768,21 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
                     </button>
                   )}
                 </div>
-                <span className="spotlight-meta-pill">
-                  {formatDuration(selectedSong.duration)} · {selectedSong.bpm} BPM
-                </span>
+                <div className="spotlight-hero-right">
+                  <span className="spotlight-meta-pill">
+                    {formatDuration(selectedSong.duration)} · {selectedSong.bpm} BPM
+                  </span>
+                  <button
+                    type="button"
+                    className={`hero-fav-btn ${favoriteSet.has(selectedSong.id) ? 'active' : ''}`}
+                    onClick={() => onToggleFavorite(selectedSong.id)}
+                    title={favoriteSet.has(selectedSong.id) ? 'Remove from Favorites' : 'Add to Favorites'}
+                    aria-label={favoriteSet.has(selectedSong.id) ? 'Remove from Favorites' : 'Add to Favorites'}
+                    aria-pressed={favoriteSet.has(selectedSong.id)}
+                  >
+                    <Star size={20} fill={favoriteSet.has(selectedSong.id) ? 'currentColor' : 'none'} />
+                  </button>
+                </div>
               </div>
 
               <h2 className="spotlight-title">{selectedSong.title}</h2>

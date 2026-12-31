@@ -35,6 +35,8 @@ import {
 import { midiInput } from '../engine/midiInput';
 import { audioSynth } from '../engine/audioSynth';
 import { computeBeatGrid } from '../engine/beatGrid';
+import { assignFingerings } from '../engine/fingering';
+import { NOTE_PALETTES } from '../storage/db';
 
 interface Particle {
   x: number;
@@ -98,6 +100,8 @@ interface PianoHighwayProps {
   /** results: each judged note's time, judgment, and Wait-mode pause seconds */
   onSongComplete: (stats: GameStats, results: { time: number; judgment: string; waitSec?: number }[]) => void;
   onMidiActivity?: (info: { noteName: string; velocity: number; sustain: boolean }) => void;
+  /** Tap anywhere on the falling-notes highway above the piano to pause / resume */
+  onTogglePlay?: () => void;
 }
 
 interface NoteState {
@@ -154,7 +158,9 @@ export function shouldUseRainbow(
   return colorMode === 'rainbow';
 }
 
-function getThemeColors(theme: AppSettings['theme']) {
+function getThemeColors(theme: AppSettings['theme'], paletteId?: AppSettings['notePalette']) {
+  const pal = NOTE_PALETTES[paletteId ?? 'phantom'] ?? NOTE_PALETTES.phantom;
+  const isEmerald = paletteId === 'emerald';
   if (theme === 'studio') {
     return {
       bgTop: '#f4f1ea',
@@ -164,16 +170,16 @@ function getThemeColors(theme: AppSettings['theme']) {
       groupLine: 'rgba(14, 14, 20, 0.16)',
       whiteLaneLine: 'rgba(14, 14, 20, 0.06)',
       beatLine: 'rgba(14, 14, 20, 0.08)',
-      strikeLine: '#d90429',
-      strikeGlow: 'rgba(217, 4, 41, 0.4)',
-      rightFill: '#0077ff',
-      rightTop: '#38bdf8',
-      rightBlackFill: '#003882',
-      rightBlackTop: '#0056c7',
-      leftFill: '#d90429',
-      leftTop: '#ff4d6d',
-      leftBlackFill: '#6b0014',
-      leftBlackTop: '#a3001e',
+      strikeLine: pal.rightFill,
+      strikeGlow: 'rgba(16, 185, 129, 0.35)',
+      rightFill: pal.rightFill,
+      rightTop: pal.rightTop,
+      rightBlackFill: pal.rightBlack,
+      rightBlackTop: pal.rightFill,
+      leftFill: pal.leftFill,
+      leftTop: pal.leftTop,
+      leftBlackFill: pal.leftBlack,
+      leftBlackTop: pal.leftFill,
       mutedFill: 'rgba(90, 90, 110, 0.3)',
       whiteKey: '#ffffff',
       whiteKeyBorder: '#0e0e14',
@@ -187,30 +193,31 @@ function getThemeColors(theme: AppSettings['theme']) {
       miss: '#d90429',
     };
   }
+  const strikeAccent = isEmerald ? '#10b981' : paletteId && paletteId !== 'phantom' ? pal.rightFill : '#e60028';
   return {
-    bgTop: '#161624',
-    bgBottom: '#1c1c2c',
-    blackLane: 'rgba(0, 0, 0, 0.52)',
+    bgTop: isEmerald ? '#0a0f12' : '#161624',
+    bgBottom: isEmerald ? '#0f171b' : '#1c1c2c',
+    blackLane: isEmerald ? 'rgba(0, 0, 0, 0.56)' : 'rgba(0, 0, 0, 0.52)',
     octaveLine: 'rgba(255, 255, 255, 0.42)',
     groupLine: 'rgba(255, 255, 255, 0.13)',
     whiteLaneLine: 'rgba(255, 255, 255, 0.045)',
     beatLine: 'rgba(255, 255, 255, 0.06)',
-    strikeLine: '#e60028',
-    strikeGlow: 'rgba(230, 0, 40, 0.85)',
-    rightFill: '#00b4d8',
-    rightTop: '#00e5ff',
-    rightBlackFill: '#004770',
-    rightBlackTop: '#0077a8',
-    leftFill: '#e60028',
-    leftTop: '#ff4d6d',
-    leftBlackFill: '#6e0014',
-    leftBlackTop: '#a80020',
+    strikeLine: strikeAccent,
+    strikeGlow: isEmerald ? 'rgba(16, 185, 129, 0.48)' : 'rgba(230, 0, 40, 0.38)',
+    rightFill: pal.rightFill,
+    rightTop: pal.rightTop,
+    rightBlackFill: pal.rightBlack,
+    rightBlackTop: pal.rightFill,
+    leftFill: pal.leftFill,
+    leftTop: pal.leftTop,
+    leftBlackFill: pal.leftBlack,
+    leftBlackTop: pal.leftFill,
     mutedFill: 'rgba(148, 148, 168, 0.22)',
     whiteKey: '#f8f8fc',
     whiteKeyBorder: '#2a2a38',
     blackKey: '#0c0c12',
     keyText: '#6e6e82',
-    middleC: '#e60028',
+    middleC: isEmerald ? '#10b981' : '#e60028',
     waitGlow: '#ffd000',
     perfect: '#00e676',
     great: '#00e5ff',
@@ -259,6 +266,26 @@ function drawRoundedRect(
   ctx.closePath();
 }
 
+/** Flat top (flush with strike rail), softly rounded bottom corners for realistic piano keys. */
+function drawBottomRoundedRect(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  w: number,
+  h: number,
+  r: number
+) {
+  const radius = Math.min(r, w / 2, h / 2);
+  ctx.beginPath();
+  ctx.moveTo(x, y);
+  ctx.lineTo(x + w, y);
+  ctx.lineTo(x + w, y + h - radius);
+  ctx.arcTo(x + w, y + h, x + w - radius, y + h, radius);
+  ctx.lineTo(x + radius, y + h);
+  ctx.arcTo(x, y + h, x, y + h - radius, radius);
+  ctx.closePath();
+}
+
 export const PianoHighway: React.FC<PianoHighwayProps> = React.memo(({
   song,
   mode,
@@ -278,6 +305,7 @@ export const PianoHighway: React.FC<PianoHighwayProps> = React.memo(({
   onStatsUpdate,
   onSongComplete,
   onMidiActivity,
+  onTogglePlay,
 }) => {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const containerRef = useRef<HTMLDivElement | null>(null);
@@ -297,21 +325,25 @@ export const PianoHighway: React.FC<PianoHighwayProps> = React.memo(({
   const activeNotes = React.useMemo(
     () =>
       song
-        ? fitNotesToKeyboardSize(
-            applyHandReach(
-              duetDifficulties
-                ? buildDuetNotes(
-                    song.notes,
-                    duetDifficulties.left,
-                    duetDifficulties.right,
-                    song.intensityTier ?? 5
-                  )
-                : buildDifficultyNotes(song.notes, playDifficulty, song.intensityTier ?? 5),
-              littleHands,
-              fullPedal,
-              rightLittleHands
+        ? assignFingerings(
+            fitNotesToKeyboardSize(
+              applyHandReach(
+                duetDifficulties
+                  ? buildDuetNotes(
+                      song.notes,
+                      duetDifficulties.left,
+                      duetDifficulties.right,
+                      song.intensityTier ?? 5
+                    )
+                  : buildDifficultyNotes(song.notes, playDifficulty, song.intensityTier ?? 5),
+                littleHands,
+                fullPedal,
+                rightLittleHands
+              ),
+              keyboardSize
             ),
-            keyboardSize
+            littleHands,
+            rightLittleHands
           )
         : [],
     [
@@ -355,6 +387,7 @@ export const PianoHighway: React.FC<PianoHighwayProps> = React.memo(({
     onStatsUpdate,
     onSongComplete,
     onMidiActivity,
+    onTogglePlay,
   });
   propsRef.current = {
     song,
@@ -377,6 +410,7 @@ export const PianoHighway: React.FC<PianoHighwayProps> = React.memo(({
     onStatsUpdate,
     onSongComplete,
     onMidiActivity,
+    onTogglePlay,
   };
 
   const currentTimeRef = useRef<number>(-LEAD_IN_SECONDS);
@@ -533,7 +567,8 @@ export const PianoHighway: React.FC<PianoHighwayProps> = React.memo(({
     );
   };
 
-  // Reset when song, mode, handMode, playDifficulty, practice section, or restart button changes
+  // Reset when song, handMode, playDifficulty, practice section, or restart button changes
+  // (toggling Wait <-> Play mid-song stays right where you are without resetting to 0:00)
   useEffect(() => {
     setAutoPedal(false);
     audioSynth.stopAll();
@@ -543,7 +578,6 @@ export const PianoHighway: React.FC<PianoHighwayProps> = React.memo(({
     );
   }, [
     song?.id,
-    mode,
     handMode,
     playDifficulty,
     duetDifficulties?.left,
@@ -679,7 +713,7 @@ export const PianoHighway: React.FC<PianoHighwayProps> = React.memo(({
     noteHand?: 'left' | 'right'
   ) => {
     const st = statsRef.current;
-    const colors = getThemeColors(propsRef.current.settings.theme);
+    const colors = getThemeColors(propsRef.current.settings.theme, propsRef.current.settings.notePalette);
 
     // Track per-hand stats (powers side-by-side Red vs. Blue tracking in Duet mode)
     if (noteHand) {
@@ -794,7 +828,7 @@ export const PianoHighway: React.FC<PianoHighwayProps> = React.memo(({
       if (ev.midi === undefined) return;
       const midi = ev.midi;
       const vel = ev.velocity ?? 0.78;
-      const colors = getThemeColors(curSettings.theme);
+      const colors = getThemeColors(curSettings.theme, curSettings.notePalette);
       const useRainbow = shouldUseRainbow(
         curSettings.noteColorMode,
         propsRef.current.playDifficulty,
@@ -1029,7 +1063,7 @@ export const PianoHighway: React.FC<PianoHighwayProps> = React.memo(({
       ctx.save();
       ctx.scale(dpr, dpr);
 
-      const colors = getThemeColors(curSettings.theme);
+      const colors = getThemeColors(curSettings.theme, curSettings.notePalette);
       const useRainbow = shouldUseRainbow(
         curSettings.noteColorMode,
         propsRef.current.playDifficulty,
@@ -1557,27 +1591,33 @@ export const PianoHighway: React.FC<PianoHighwayProps> = React.memo(({
             ctx.lineWidth = strokeWidth;
             ctx.stroke();
 
-            // Optional note label inside bar (+ textbook finger badge on Practice warmups only)
-            if (curSettings.showNoteLabels && w >= 16 && barH >= 20 && target) {
-              ctx.fillStyle = useDarkLabel ? '#0e0e14' : '#ffffff';
-              ctx.font = `700 ${Math.min(12, Math.floor(w * 0.52))}px system-ui, sans-serif`;
-              ctx.textAlign = 'center';
-              ctx.textBaseline = 'bottom';
-              const labelY = Math.min(bottomY - 4, strikeY - 4);
+            // What rides on falling notes: Finger (1..5, default), Letter (C/D/E), or Off
+            // Both Finger and Letter render cleanly directly on the note bar with uniform bold type
+            const noteDisplay = curSettings.noteDisplay ?? 'finger';
+            const labelText =
+              noteDisplay === 'letter'
+                ? midiToShortName(n.midi)
+                : noteDisplay === 'finger' && n.finger
+                  ? String(n.finger)
+                  : '';
+            if (target && labelText && w >= 14 && barH >= 18) {
+              const labelY = Math.min(bottomY - 5, strikeY - 5);
               if (labelY - topY >= 14) {
-                ctx.fillText(midiToShortName(n.midi), x + w / 2, labelY);
-              }
-              if (n.finger && labelY - topY >= 32) {
-                const badgeR = Math.min(9, Math.max(6.5, w * 0.3));
-                const badgeY = Math.max(topY + badgeR + 6, labelY - 18 - badgeR);
-                ctx.fillStyle = 'rgba(0, 0, 0, 0.38)';
-                ctx.beginPath();
-                ctx.arc(x + w / 2, badgeY, badgeR, 0, Math.PI * 2);
-                ctx.fill();
-                ctx.fillStyle = '#ffffff';
-                ctx.font = `800 ${Math.round(badgeR * 1.25)}px system-ui, sans-serif`;
-                ctx.textBaseline = 'middle';
-                ctx.fillText(String(n.finger), x + w / 2, badgeY + 0.5);
+                const isTwoChar = labelText.length > 1;
+                const fontSize = isTwoChar
+                  ? Math.max(11, Math.min(15, Math.floor(w * 0.54)))
+                  : Math.max(13, Math.min(17, Math.floor(w * 0.62)));
+                ctx.font = `800 ${fontSize}px system-ui, sans-serif`;
+                ctx.textAlign = 'center';
+                ctx.textBaseline = 'bottom';
+                if (!useDarkLabel) {
+                  ctx.lineJoin = 'round';
+                  ctx.lineWidth = 2.6;
+                  ctx.strokeStyle = 'rgba(0, 0, 0, 0.45)';
+                  ctx.strokeText(labelText, x + w / 2, labelY);
+                }
+                ctx.fillStyle = useDarkLabel ? '#0e0e14' : '#ffffff';
+                ctx.fillText(labelText, x + w / 2, labelY);
               }
             }
           }
@@ -1585,9 +1625,18 @@ export const PianoHighway: React.FC<PianoHighwayProps> = React.memo(({
         ctx.restore();
       }
 
-      // ---- 4. STRIKE LINE RAIL ----
+      // ---- 4. STRIKE LINE RAIL & SOFT UPWARD AURA ----
+      const auraGrad = ctx.createLinearGradient(0, strikeY - 26, 0, strikeY);
+      auraGrad.addColorStop(0, 'rgba(0, 0, 0, 0)');
+      auraGrad.addColorStop(
+        1,
+        isWaitingRef.current ? 'rgba(255, 208, 0, 0.34)' : colors.strikeGlow
+      );
+      ctx.fillStyle = auraGrad;
+      ctx.fillRect(0, strikeY - 26, cssW, 26);
+
       ctx.fillStyle = isWaitingRef.current ? colors.waitGlow : colors.strikeLine;
-      ctx.fillRect(0, strikeY - 4, cssW, 4);
+      ctx.fillRect(0, strikeY - 3, cssW, 3);
 
       // ---- 5. UPDATE & DRAW PARTICLES + FLOATING JUDGMENTS ----
       particlesRef.current = particlesRef.current.filter((p) => {
@@ -1660,15 +1709,20 @@ export const PianoHighway: React.FC<PianoHighwayProps> = React.memo(({
         return null;
       };
 
-      // White keys (reuse ONE shared gradient instead of allocating 52 per frame!)
+      // Dark keybed background so rounded white-key bottoms sit crisply
+      ctx.fillStyle = '#0c0d14';
+      ctx.fillRect(0, strikeY, cssW, pianoH);
+
+      // White keys (flat top under rail, softly rounded bottom corners + realistic ivory depth)
       const whiteKeyGrad = ctx.createLinearGradient(0, strikeY, 0, strikeY + pianoH);
-      whiteKeyGrad.addColorStop(0, '#eef2f7');
-      whiteKeyGrad.addColorStop(0.15, colors.whiteKey);
-      whiteKeyGrad.addColorStop(1, '#e2e8f0');
+      whiteKeyGrad.addColorStop(0, '#dfe5ee');
+      whiteKeyGrad.addColorStop(0.08, '#ffffff');
+      whiteKeyGrad.addColorStop(0.92, '#f4f6fa');
+      whiteKeyGrad.addColorStop(1, '#d6dce6');
       const waitPulseWhite = `rgba(251, 191, 36, ${0.35 + (0.55 + 0.45 * Math.sin(now * 0.01)) * 0.45})`;
 
       ctx.lineWidth = 1;
-      ctx.strokeStyle = colors.whiteKeyBorder;
+      ctx.strokeStyle = 'rgba(15, 23, 42, 0.55)';
       ctx.textAlign = 'center';
       ctx.textBaseline = 'bottom';
 
@@ -1691,22 +1745,31 @@ export const PianoHighway: React.FC<PianoHighwayProps> = React.memo(({
           ctx.fillStyle = whiteKeyGrad;
         }
 
-        drawRoundedRect(ctx, k.x + 0.5, strikeY, k.width - 1, pianoH - 1, 5);
+        const kw = Math.max(2, k.width - 1.2);
+        const kh = pianoH - (active ? 0.5 : 2.5);
+        const kr = Math.min(6, Math.max(3, kw * 0.16));
+        drawBottomRoundedRect(ctx, k.x + 0.6, strikeY, kw, kh, kr);
         ctx.fill();
         ctx.stroke();
+
+        // Subtle 3D bottom lip highlight on unpressed white keys
+        if (!active && !useRainbow) {
+          ctx.fillStyle = 'rgba(15, 23, 42, 0.1)';
+          ctx.fillRect(k.x + 1.5, strikeY + kh - 4, kw - 2, 2);
+        }
 
         // Matching Chroma-Notes rainbow guide strip at the bottom of each white key
         if (useRainbow && !active) {
           ctx.fillStyle = rb.fill;
-          ctx.fillRect(k.x + 2, strikeY + pianoH - 8, Math.max(2, k.width - 4), 6);
+          ctx.fillRect(k.x + 2, strikeY + kh - 8, Math.max(2, kw - 3), 6);
         }
 
         // Mark Middle C (C4) and octave Cs cleanly
-        const labelBottomOffset = useRainbow ? 12 : 7;
+        const labelBottomOffset = useRainbow ? 12 : 8;
         if (k.midi === 60) {
           ctx.fillStyle = active ? '#ffffff' : useRainbow ? rb.fill : colors.middleC;
           ctx.beginPath();
-          ctx.arc(k.centerX, strikeY + pianoH - (labelBottomOffset + 19), 3.5, 0, Math.PI * 2);
+          ctx.arc(k.centerX, strikeY + kh - (labelBottomOffset + 19), 3.5, 0, Math.PI * 2);
           ctx.fill();
         }
         if (((k.midi % 12) + 12) % 12 === 0 && k.width >= 14) {
@@ -1718,24 +1781,25 @@ export const PianoHighway: React.FC<PianoHighwayProps> = React.memo(({
                 : colors.middleC
               : '#181824';
           ctx.font = k.midi === 60 ? '800 11.5px system-ui, sans-serif' : '700 11px system-ui, sans-serif';
-          ctx.fillText(midiToName(k.midi), k.centerX, strikeY + pianoH - labelBottomOffset);
-        } else if (curSettings.showNoteLabels && k.width >= 24) {
+          ctx.fillText(midiToName(k.midi), k.centerX, strikeY + kh - labelBottomOffset);
+        } else if ((curSettings.noteDisplay ?? 'finger') === 'letter' && k.width >= 24) {
           ctx.fillStyle = active ? (useRainbow && rb.darkText ? '#0e0e14' : '#ffffff') : colors.keyText;
           ctx.font = '600 9.5px system-ui, sans-serif';
-          ctx.fillText(midiToShortName(k.midi), k.centerX, strikeY + pianoH - (labelBottomOffset + 1));
+          ctx.fillText(midiToShortName(k.midi), k.centerX, strikeY + kh - (labelBottomOffset + 1));
         }
       }
 
-      // Black keys (reuse ONE shared gradient, zero per-key shadowBlur!)
-      const blackH = pianoH * 0.61;
-      const blackKeyGrad = ctx.createLinearGradient(0, strikeY, 0, strikeY + blackH);
-      blackKeyGrad.addColorStop(0, '#334155');
-      blackKeyGrad.addColorStop(0.25, colors.blackKey);
-      blackKeyGrad.addColorStop(1, '#020617');
+      // Black keys: crisp 3D bevel (cast shadow + dark casing + raised slate top face + angled front lip)
+      const blackH = pianoH * 0.62;
+      const blackShellGrad = ctx.createLinearGradient(0, strikeY, 0, strikeY + blackH);
+      blackShellGrad.addColorStop(0, '#090b10');
+      blackShellGrad.addColorStop(0.75, '#0d111a');
+      blackShellGrad.addColorStop(1, '#262d3d');
+      const blackFaceGrad = ctx.createLinearGradient(0, strikeY, 0, strikeY + blackH - 10);
+      blackFaceGrad.addColorStop(0, '#3a4254');
+      blackFaceGrad.addColorStop(0.18, '#1f2430');
+      blackFaceGrad.addColorStop(1, '#12151e');
       const waitPulseBlack = `rgba(251, 191, 36, ${0.55 + (0.6 + 0.4 * Math.sin(now * 0.01)) * 0.45})`;
-
-      ctx.strokeStyle = 'rgba(255, 255, 255, 0.14)';
-      ctx.lineWidth = 0.8;
 
       for (const k of layout) {
         if (!k.isBlack) continue;
@@ -1743,21 +1807,55 @@ export const PianoHighway: React.FC<PianoHighwayProps> = React.memo(({
         const active = litHand !== null;
         const waiting = waitingMidisRef.current.has(k.midi);
         const rb = getRainbowPitch(k.midi);
+        const br = Math.min(4.5, Math.max(2.5, k.width * 0.2));
 
-        if (active) {
-          ctx.fillStyle = useRainbow ? rb.top : litHand === 'right' ? colors.rightTop : colors.leftTop;
-        } else if (waiting) {
-          ctx.fillStyle = waitPulseBlack;
-        } else {
-          ctx.fillStyle = blackKeyGrad;
-        }
-
-        drawRoundedRect(ctx, k.x, strikeY, k.width, blackH, 4);
+        // Soft cast shadow onto neighboring white keys
+        ctx.fillStyle = 'rgba(0, 0, 0, 0.28)';
+        drawBottomRoundedRect(ctx, k.x + 2, strikeY + 1, k.width + 1, blackH + 3, br);
         ctx.fill();
+
+        // Outer ebony casing
+        ctx.fillStyle = active
+          ? useRainbow
+            ? rb.fill
+            : litHand === 'right'
+              ? colors.rightBlackFill
+              : colors.leftBlackFill
+          : waiting
+            ? waitPulseBlack
+            : blackShellGrad;
+        drawBottomRoundedRect(ctx, k.x, strikeY, k.width, blackH, br);
+        ctx.fill();
+
+        // Raised 3D top face (leaves angled sloped front lip at bottom)
+        const insetX = Math.max(1.5, k.width * 0.12);
+        const lipH = active ? Math.max(3, blackH * 0.06) : Math.max(7, blackH * 0.13);
+        const faceW = Math.max(3, k.width - insetX * 2);
+        const faceH = Math.max(6, blackH - lipH);
+        ctx.fillStyle = active
+          ? useRainbow
+            ? rb.top
+            : litHand === 'right'
+              ? colors.rightTop
+              : colors.leftTop
+          : waiting
+            ? waitPulseBlack
+            : blackFaceGrad;
+        drawBottomRoundedRect(ctx, k.x + insetX, strikeY, faceW, faceH, Math.max(2, br - 1.5));
+        ctx.fill();
+
+        // Crisp specular bevel edge along the bottom of the raised top face
+        ctx.fillStyle = active ? 'rgba(255, 255, 255, 0.45)' : 'rgba(255, 255, 255, 0.16)';
+        ctx.fillRect(k.x + insetX + 1, strikeY + faceH - 1.5, Math.max(1, faceW - 2), 1.2);
+
         if (useRainbow && !active) {
           ctx.fillStyle = rb.fill;
-          ctx.fillRect(k.x + 2, strikeY + blackH - 6, Math.max(2, k.width - 4), 4);
+          ctx.fillRect(k.x + insetX, strikeY + faceH - 5, faceW, 4);
         }
+
+        ctx.strokeStyle = 'rgba(0, 0, 0, 0.72)';
+        ctx.lineWidth = 0.9;
+        drawBottomRoundedRect(ctx, k.x, strikeY, k.width, blackH, br);
         ctx.stroke();
       }
 
@@ -1897,6 +1995,15 @@ export const PianoHighway: React.FC<PianoHighwayProps> = React.memo(({
 
   const handlePointerDown = (e: React.PointerEvent<HTMLCanvasElement>) => {
     audioSynth.unlock();
+    const canvas = canvasRef.current;
+    if (canvas) {
+      const rect = canvas.getBoundingClientRect();
+      const y = e.clientY - rect.top;
+      if (y < keyboardTopYRef.current && propsRef.current.mode !== 'freeplay') {
+        propsRef.current.onTogglePlay?.();
+        return;
+      }
+    }
     const midi = hitTestKey(e.clientX, e.clientY);
     if (midi === null) return;
     e.currentTarget.setPointerCapture(e.pointerId);

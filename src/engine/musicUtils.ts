@@ -84,8 +84,9 @@ export interface KeyRect {
 
 /**
  * Computes the visible MIDI range [minMidi, maxMidi] tightly fitted to the
- * notes the player is actually playing (zero extra padding, minimum 1 octave
- * so super-easy 5-note songs stay cleanly proportioned).
+ * notes the player is actually playing, with a 3-octave (36-semitone) minimum
+ * centered around the action so piano keys stay naturally proportioned instead
+ * of looking short and wide on smaller-range songs.
  */
 export function computeKeyboardRange(
   notes: NoteEvent[],
@@ -106,27 +107,26 @@ export function computeKeyboardRange(
   lo = Math.max(bounds.min, Math.min(bounds.max, lo));
   hi = Math.max(bounds.min, Math.min(bounds.max, hi));
 
+  // Keep narrower songs at least 3 octaves (36 semitones) wide, centered on the notes
+  const MIN_SPAN = 36;
+  if (hi - lo < MIN_SPAN) {
+    const mid = (lo + hi) / 2;
+    let targetLo = Math.floor(mid - MIN_SPAN / 2);
+    let targetHi = targetLo + MIN_SPAN;
+    if (targetLo < bounds.min) {
+      targetLo = bounds.min;
+      targetHi = Math.min(bounds.max, targetLo + MIN_SPAN);
+    } else if (targetHi > bounds.max) {
+      targetHi = bounds.max;
+      targetLo = Math.max(bounds.min, targetHi - MIN_SPAN);
+    }
+    lo = targetLo;
+    hi = targetHi;
+  }
+
   // Ensure both boundaries are white keys so no edge black key is clipped
   if (isBlackKey(lo) && lo > bounds.min) lo -= 1;
   if (isBlackKey(hi) && hi < bounds.max) hi += 1;
-
-  // Keep super-easy tiny songs at least 2 octaves wide (C-to-C when it fits) so orientation stays clear
-  if (hi - lo < 24) {
-    const cBelow = Math.floor(lo / 12) * 12;
-    const cAbove = cBelow + 24;
-    if (cBelow >= bounds.min && cAbove <= bounds.max && lo >= cBelow && hi <= cAbove) {
-      lo = cBelow;
-      hi = cAbove;
-    } else {
-      while (hi - lo < 24) {
-        if (lo > bounds.min) lo -= 1;
-        if (hi - lo < 24 && hi < bounds.max) hi += 1;
-        if (lo <= bounds.min && hi >= bounds.max) break;
-      }
-      if (isBlackKey(lo) && lo > bounds.min) lo -= 1;
-      if (isBlackKey(hi) && hi < bounds.max) hi += 1;
-    }
-  }
 
   return { minMidi: lo, maxMidi: hi };
 }
