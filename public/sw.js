@@ -1,4 +1,4 @@
-const CACHE_NAME = 'keystrike-v29';
+const CACHE_NAME = 'keystrike-v30';
 const ASSETS = ['./', './index.html', './icon-192.png', './icon-512.png', './manifest.webmanifest'];
 
 self.addEventListener('install', (event) => {

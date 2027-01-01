@@ -368,16 +368,29 @@ export function App() {
     pack: string,
     suggestedArtist?: string
   ): Promise<SongData | null> => {
-    if (existing.source !== 'imported' || existing.packSource === 'manual') return null;
-    if ((existing.pack || 'Custom Songs') === pack) return null;
+    if (existing.source !== 'imported') return null;
+    const packChanged = existing.packSource !== 'manual' && (existing.pack || 'Custom Songs') !== pack;
     const oldDefault = getPackMeta(existing.pack || '').defaultArtist;
     const artistWasDefault =
       !existing.artist || existing.artist === 'Imported MIDI' || existing.artist === oldDefault;
+    const incomingRealArtist =
+      Boolean(suggestedArtist) &&
+      suggestedArtist !== 'Imported MIDI' &&
+      suggestedArtist !== getPackMeta(pack).defaultArtist;
+    const artistChanged =
+      incomingRealArtist && suggestedArtist !== existing.artist;
+
+    if (!packChanged && !artistChanged) return null;
+
     const updated: SongData = {
       ...existing,
-      pack,
-      packSource: 'folder',
-      artist: artistWasDefault ? suggestedArtist || 'Imported MIDI' : existing.artist,
+      pack: packChanged ? pack : existing.pack,
+      packSource: packChanged ? 'folder' : existing.packSource,
+      artist: incomingRealArtist
+        ? suggestedArtist!
+        : packChanged && artistWasDefault
+          ? suggestedArtist || 'Imported MIDI'
+          : existing.artist,
     };
     await saveImportedSong(updated);
     return updated;

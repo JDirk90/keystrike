@@ -1,4 +1,4 @@
-import type { IntensityMetrics, NoteEvent, PlayDifficulty } from '../types';
+import type { IntensityMetrics, NoteEvent, PlayDifficulty, SongData } from '../types';
 import { isBlackKey } from './musicUtils';
 
 export const TIER_NAMES: Record<number, string> = {
@@ -540,8 +540,8 @@ export function buildDifficultyNotes(
       );
     }
   } else if (difficulty === 'medium') {
-    if (tier <= 2) {
-      // Low-tier songs keep their full playable arrangement on Medium
+    if (tier <= 1) {
+      // Tier 1 beginner songs keep their full simple arrangement on Medium
       for (const grp of rhGroups) {
         for (const n of pickReachableChord(grp, true, 12, 3)) keptIds.add(n.id);
       }
@@ -673,4 +673,70 @@ export function buildDuetNotes(
     ...n,
     backingOnly: !keptIds.has(n.id),
   }));
+}
+
+// Per-difficulty T1..T10 score cutoffs calibrated across 178 real songs so each difficulty
+// produces a meaningful, honest 1..10 ranking based on the notes you actually play at that level.
+const DIFFICULTY_TIER_CUTS: Record<PlayDifficulty, number[]> = {
+  easy: [14, 25, 29, 32, 34, 37, 40, 43, 46],
+  medium: [24, 37, 42, 46, 48, 50, 52, 55, 58],
+  hard: [39, 53, 59, 62, 66, 69, 72, 75, 82],
+  expert: [34, 53, 61, 67, 72, 75, 78, 84, 90],
+};
+
+function scoreToDifficultyTier(rawScore: number, difficulty: PlayDifficulty): number {
+  const cuts = DIFFICULTY_TIER_CUTS[difficulty];
+  for (let i = 0; i < cuts.length; i++) {
+    if (rawScore < cuts[i]) return i + 1;
+  }
+  return 10;
+}
+
+const songDifficultyTierCache = new WeakMap<
+  SongData,
+  Partial<Record<PlayDifficulty, { tier: number; rawScore: number }>>
+>();
+
+/**
+ * Computes (and caches per SongData instance) a song's honest Tier (1..10) and raw difficulty
+ * score for the chosen PlayDifficulty (Easy, Medium, Hard, or Expert).
+ *
+ * On Easy and Medium, black keys and wide hand shifts dominate once fast bursts are thinned,
+ * so white-key speed songs (like Can-Can or Mario) drop to approachable tiers while black-key
+ * leap songs (like Moonlight Sonata or Clair de Lune) rise honestly.
+ */
+export function getSongDifficultyTier(
+  song: SongData,
+  difficulty: PlayDifficulty
+): { tier: number; rawScore: number } {
+  let entry = songDifficultyTierCache.get(song);
+  if (!entry) {
+    entry = {};
+    songDifficultyTierCache.set(song, entry);
+  }
+  const hit = entry[difficulty];
+  if (hit) return hit;
+
+  const expMetrics = song.intensityMetrics ?? analyzeSongIntensity(song.notes, song.duration);
+  if (difficulty === 'expert') {
+    const res = { tier: expMetrics.tier, rawScore: expMetrics.rawScore };
+    entry.expert = res;
+    return res;
+  }
+
+  const grid: MeasureGridHint = {
+    bpm: song.bpm > 20 && song.bpm < 300 ? song.bpm : 120,
+    phase: 0,
+    beatsPerMeasure: Math.max(2, Math.min(6, Math.round(song.beatsPerMeasure ?? 4))),
+  };
+  const playable = buildDifficultyNotes(song.notes, difficulty, expMetrics.tier, grid).filter(
+    (n) => !n.backingOnly
+  );
+  const metrics = analyzeSongIntensity(playable, song.duration);
+  const res = {
+    tier: scoreToDifficultyTier(metrics.rawScore, difficulty),
+    rawScore: metrics.rawScore,
+  };
+  entry[difficulty] = res;
+  return res;
 }

@@ -3,6 +3,36 @@
   "intro": "What changed in each version, and why. Newest first. The Word copy is rebuilt from docs/change-log.json with: npm run docs",
   "entries": [
     {
+      "version": "v30",
+      "date": "2027-01-01",
+      "status": "Shipped: KeyStrike.apk rebuilt and pushed to GitHub (auto-deploys to GitHub Pages).",
+      "sections": [
+        {
+          "heading": "Per-song artist support via 'Artist - Song.mid' filenames",
+          "what": [
+            "Updated src/engine/songParser.ts to detect 'Artist - Song Title.mid' (splitting only on ' - ' with spaces so hyphenated titles like Can-Can and Anti-Hero stay intact) and store the individual artist per song.",
+            "Re-importing or re-syncing renamed files automatically updates existing tracks' artist labels in place without needing to clear your library."
+          ],
+          "why": [
+            "Lets mixed packs like Classical Classics, Pop Favorites, and Movie Themes show each song's real composer/artist instead of 'Various Artists'."
+          ],
+          "notes": []
+        },
+        {
+          "heading": "Per-difficulty Tiers (T1–T10 dynamically match Easy, Medium, Hard, or Expert)",
+          "what": [
+            "Added getSongDifficultyTier(song, difficulty) in src/engine/difficultyEngine.ts with dedicated T1–T10 cutoffs calibrated across 178 real songs for Easy, Medium, Hard, and Expert (lazily cached per song for instant switching).",
+            "Updated the Tiers tab, song-row T-chips, Pack/Favorites sorting, and the Song Spotlight badge in src/components/LibraryView.tsx so every Tier reflects the actual difficulty you have selected — plus a slim 'Tiers For: Easy | Med | Hard | Expert' bar right at the top of the Tiers list.",
+            "Smoothed out Medium's Tier 2 chord bump (only Tier 1 beginner songs bypass Medium's single-note melody + bass layout now)."
+          ],
+          "why": [
+            "Measured across 178 library songs: while Hard and Expert correlate at 98%, Easy and Medium flip dramatically once fast runs are thinned (e.g. white-key speed songs like Can-Can drop from T10 on Expert to T3 on Easy, while black-key leap pieces like Moonlight Sonata and Clair de Lune rise to T9–T10 on Easy). Per-difficulty Tiers make T1–T10 genuinely honest at every skill level."
+          ],
+          "notes": []
+        }
+      ]
+    },
+    {
       "version": "v29",
       "date": "2027-01-01",
       "status": "Shipped: KeyStrike.apk rebuilt and pushed to GitHub (auto-deploys to GitHub Pages).",

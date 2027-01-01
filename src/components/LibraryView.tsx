@@ -33,8 +33,8 @@ import { loadFoldedSections, saveFoldedSections } from '../storage/db';
 import { getSongSections, type PracticeSection } from '../engine/sections';
 import { applyHandReach } from '../engine/handReach';
 import {
-  analyzeSongIntensity,
   buildDifficultyNotes,
+  getSongDifficultyTier,
   PLAY_DIFFICULTY_INFO,
   TIER_NAMES,
 } from '../engine/difficultyEngine';
@@ -173,8 +173,16 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
     return hiddenPacks.filter((p) => present.has(p));
   }, [songs, hiddenPacks]);
 
-  const getTier = (s: SongData): number =>
-    s.intensityTier ?? analyzeSongIntensity(s.notes, s.duration).tier;
+  const tierDifficulty: PlayDifficulty = useMemo(() => {
+    if (!duet) return playDifficulty;
+    const rank: Record<PlayDifficulty, number> = { easy: 0, medium: 1, hard: 2, expert: 3 };
+    return rank[duet.leftDifficulty] >= rank[duet.rightDifficulty]
+      ? duet.leftDifficulty
+      : duet.rightDifficulty;
+  }, [duet, playDifficulty]);
+
+  const getTierInfo = (s: SongData) => getSongDifficultyTier(s, tierDifficulty);
+  const getTier = (s: SongData): number => getTierInfo(s).tier;
 
   const filteredSongs = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
@@ -254,11 +262,11 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
   const tierGroups = useMemo(() => {
     const scoreOf = new Map<string, number>();
     for (const s of filteredSongs) {
-      scoreOf.set(s.id, s.intensityMetrics?.rawScore ?? analyzeSongIntensity(s.notes, s.duration).rawScore);
+      scoreOf.set(s.id, getSongDifficultyTier(s, tierDifficulty).rawScore);
     }
     const byTier = new Map<number, SongData[]>();
     for (const s of filteredSongs) {
-      const t = getTier(s);
+      const t = getSongDifficultyTier(s, tierDifficulty).tier;
       if (!byTier.has(t)) byTier.set(t, []);
       byTier.get(t)!.push(s);
     }
@@ -273,7 +281,7 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
           );
         return { tier, count: songs.length, songs };
       });
-  }, [filteredSongs]);
+  }, [filteredSongs, tierDifficulty]);
 
   // Group 2: By Theme Pack, sorted by Tier within each pack
   const packGroups = useMemo(() => {
@@ -290,9 +298,13 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
       .sort(([a], [b]) => Number(isCustom(a)) - Number(isCustom(b)) || compareAZ(a, b))
       .map(([packName, list]) => ({
         packName,
-        songs: list.sort((a, b) => getTier(a) - getTier(b) || compareAZ(a.title, b.title)),
+        songs: list.sort(
+          (a, b) =>
+            getSongDifficultyTier(a, tierDifficulty).tier -
+              getSongDifficultyTier(b, tierDifficulty).tier || compareAZ(a.title, b.title)
+        ),
       }));
-  }, [filteredSongs]);
+  }, [filteredSongs, tierDifficulty]);
 
   // Pack list for the song settings: built-in packs plus every pack already in the library
   // (e.g. a "Freezepop" folder pack), A–Z with Custom Songs last
@@ -334,11 +346,11 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
   const favoriteTierGroups = useMemo(() => {
     const scoreOf = new Map<string, number>();
     for (const s of favoriteSongs) {
-      scoreOf.set(s.id, s.intensityMetrics?.rawScore ?? analyzeSongIntensity(s.notes, s.duration).rawScore);
+      scoreOf.set(s.id, getSongDifficultyTier(s, tierDifficulty).rawScore);
     }
     const byTier = new Map<number, SongData[]>();
     for (const s of favoriteSongs) {
-      const t = getTier(s);
+      const t = getSongDifficultyTier(s, tierDifficulty).tier;
       if (!byTier.has(t)) byTier.set(t, []);
       byTier.get(t)!.push(s);
     }
@@ -353,7 +365,7 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
           );
         return { tier, count: list.length, songs: list };
       });
-  }, [favoriteSongs]);
+  }, [favoriteSongs, tierDifficulty]);
 
   const favoritePackGroups = useMemo(() => {
     const byPack = new Map<string, SongData[]>();
@@ -367,9 +379,13 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
       .sort(([a], [b]) => Number(isCustom(a)) - Number(isCustom(b)) || compareAZ(a, b))
       .map(([packName, list]) => ({
         packName,
-        songs: list.sort((a, b) => getTier(a) - getTier(b) || compareAZ(a.title, b.title)),
+        songs: list.sort(
+          (a, b) =>
+            getSongDifficultyTier(a, tierDifficulty).tier -
+              getSongDifficultyTier(b, tierDifficulty).tier || compareAZ(a.title, b.title)
+        ),
       }));
-  }, [favoriteSongs]);
+  }, [favoriteSongs, tierDifficulty]);
 
   // ---- Folding sections (tap a tier/pack header; Fold all / Unfold all buttons) ----
   const [folded, setFolded] = useState<Set<string>>(() => loadFoldedSections());
@@ -701,6 +717,24 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
             >
               <X size={14} />
             </button>
+          </div>
+        )}
+
+        {groupBy === 'tier' && !duet && (
+          <div className="fav-sort-bar">
+            <span className="fav-sort-label">Tiers For</span>
+            <div className="segmented-control tier-diff-seg">
+              {DIFFICULTIES.map((d) => (
+                <button
+                  key={d}
+                  type="button"
+                  className={playDifficulty === d ? `active d-${d}` : ''}
+                  onClick={() => onChangePlayDifficulty(d)}
+                >
+                  {PLAY_DIFFICULTY_INFO[d].short}
+                </button>
+              ))}
+            </div>
           </div>
         )}
 

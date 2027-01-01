@@ -94,12 +94,28 @@ export function assignHandsBySplit(notes: NoteEvent[], splitPoint = 60): NoteEve
   return result;
 }
 
-function cleanTitleFromFilename(fileName: string): string {
-  return fileName
+/**
+ * Extracts `{ title, artist }` from a song filename.
+ * If the filename uses `"Artist - Song.mid"` (with spaces around the dash), splits into
+ * `artist` and `title` cleanly while preserving inner hyphens like "Can-Can" or "Anti-Hero".
+ */
+function parseFilenameMeta(fileName: string): { title: string; artist?: string } {
+  const stem = fileName
     .replace(/\.(mid|midi|musicxml|xml|mxl)$/i, '')
-    .replace(/[_-]+/g, ' ')
+    .replace(/_+/g, ' ')
     .replace(/\s+/g, ' ')
     .trim();
+
+  const sep = /\s+[-–—]\s+/;
+  const match = sep.exec(stem);
+  if (match && match.index > 0) {
+    const artist = stem.slice(0, match.index).trim();
+    const title = stem.slice(match.index + match[0].length).trim();
+    if (artist && title) {
+      return { title, artist };
+    }
+  }
+  return { title: stem };
 }
 
 /**
@@ -320,14 +336,16 @@ export async function parseMidiFile(file: File, folderHint?: string): Promise<So
     .map(([a, b]) => [Math.max(0, a - cleaned.shift), Math.max(0, b - cleaned.shift)] as [number, number])
     .filter(([a, b]) => b > a);
   // Prefer clean filename over MIDI header track name (MIDI headers often say "Piano" or "Track 1")
-  const title = cleanTitleFromFilename(file.name) || midi.name?.trim() || 'Imported MIDI';
+  // Supports "Artist - Song Title.mid" for per-song artist labels inside mixed packs!
+  const fileMeta = parseFilenameMeta(file.name);
+  const title = fileMeta.title || midi.name?.trim() || 'Imported MIDI';
   const { pack, suggestedArtist, fromFolder } = detectSongPack(`${title} ${file.name}`, folderHint);
   const metrics = analyzeSongIntensity(finalNotes, duration);
 
   return {
     id: `imported-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
     title,
-    artist: suggestedArtist || 'Imported MIDI',
+    artist: fileMeta.artist || suggestedArtist || 'Imported MIDI',
     pack,
     packSource: fromFolder ? 'folder' : 'guess',
     difficulty: 'Custom',
@@ -387,14 +405,16 @@ export async function parseMusicXmlFile(file: File, folderHint?: string): Promis
     throw new Error('Invalid MusicXML file format.');
   }
 
+  const fileMeta = parseFilenameMeta(file.name);
   const title =
     doc.querySelector('work > work-title')?.textContent?.trim() ||
     doc.querySelector('movement-title')?.textContent?.trim() ||
-    cleanTitleFromFilename(file.name);
+    fileMeta.title;
 
   const artist =
     doc.querySelector('identification > creator[type="composer"]')?.textContent?.trim() ||
     doc.querySelector('identification > creator')?.textContent?.trim() ||
+    fileMeta.artist ||
     'Imported Sheet Music';
 
   const parts = Array.from(doc.querySelectorAll('score-partwise > part'));
