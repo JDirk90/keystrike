@@ -3,6 +3,25 @@
   "intro": "What changed in each version, and why. Newest first. The Word copy is rebuilt from docs/change-log.json with: npm run docs",
   "entries": [
     {
+      "version": "v28",
+      "date": "2026-12-31",
+      "status": "Shipped: KeyStrike.apk rebuilt and pushed to GitHub (auto-deploys to GitHub Pages).",
+      "sections": [
+        {
+          "heading": "41 free built-in songs (full Classical Classics, Carol of the Bells, and Glass Apiary)",
+          "what": [
+            "Bundled 19 full public-domain Classical Classics (Beethoven, Mozart, Bach, Chopin, Debussy, Satie, Grieg, Tchaikovsky, Joplin, Offenbach, Rossini, Pachelbel, Rimsky-Korsakov), Carol of the Bells, and all 6 original Glass Apiary tracks in public/builtin-songs/.",
+            "Added src/engine/builtinMidiLoader.ts to load all 26 bundled MIDIs with stable IDs and composer names alongside the 15 built-in Kids & Christmas starters (41 free built-in songs total out of the box).",
+            "Added Glass Apiary (🐝, honey-gold) as a built-in Theme Pack in src/engine/wishlistPacks.ts."
+          ],
+          "why": [
+            "Anyone opening KeyStrike on GitHub Pages or installing the APK now gets a rich, full-length 41-song free library immediately without needing to import anything."
+          ],
+          "notes": []
+        }
+      ]
+    },
+    {
       "version": "v27",
       "date": "2026-12-31",
       "status": "Shipped: KeyStrike.apk rebuilt and pushed to GitHub (auto-deploys to GitHub Pages).",

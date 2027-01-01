@@ -39,6 +39,7 @@ import type {
   SongData,
 } from './types';
 import { BUILTIN_SONGS } from './engine/builtinSongs';
+import { loadBundledBuiltinSongs } from './engine/builtinMidiLoader';
 import { PLAY_DIFFICULTY_INFO } from './engine/difficultyEngine';
 import { INSTRUMENTS, resolvePlayerInstrument } from './engine/instruments';
 import { midiInput } from './engine/midiInput';
@@ -124,6 +125,7 @@ function normalizeSongKey(title: string): string {
 export function App() {
   const [settings, setSettings] = useState<AppSettings>(() => loadSettings());
   const [importedSongs, setImportedSongs] = useState<SongData[]>([]);
+  const [bundledSongs, setBundledSongs] = useState<SongData[]>([]);
   // pack.txt settings (icon, colour, artist); pushed into the pack look-up before first render
   const [, setPackSettingsState] = useState<Record<string, PackSettings>>(() => {
     const saved = loadPackSettings();
@@ -212,6 +214,9 @@ export function App() {
       setImportedSongs(loadedSongs);
       setProfiles(loadedProfiles);
       setScores(loadedScores);
+      if (loadedSongs.length === 0) {
+        loadBundledBuiltinSongs().then(setBundledSongs).catch(() => undefined);
+      }
 
       const savedProfileId = loadActiveProfileId();
       const valid = loadedProfiles.find((p) => p.id === savedProfileId) ?? loadedProfiles[0];
@@ -294,8 +299,13 @@ export function App() {
   // Once you have imported your own song library, show only your songs (fallback to built-in starters if empty)
   const allSongs = useMemo(() => {
     if (importedSongs.length > 0) return importedSongs;
+    if (bundledSongs.length > 0) {
+      // Replace the 4 short Classical fallback themes with the 19 full bundled Classical Classics + Carol + Glass Apiary
+      const base = BUILTIN_SONGS.filter((s) => s.pack !== 'Classical Classics');
+      return [...base, ...bundledSongs];
+    }
     return BUILTIN_SONGS;
-  }, [importedSongs]);
+  }, [importedSongs, bundledSongs]);
   const activeProfile = useMemo(
     () => profiles.find((p) => p.id === activeProfileId) ?? profiles[0],
     [profiles, activeProfileId]
@@ -594,6 +604,7 @@ export function App() {
   const handleClearImportedSongs = async () => {
     await clearAllImportedSongs();
     setImportedSongs([]);
+    loadBundledBuiltinSongs().then(setBundledSongs).catch(() => undefined);
     setToast({ ok: true, text: 'Cleared imported tracks — ready for a fresh Sync or Import' });
   };
 

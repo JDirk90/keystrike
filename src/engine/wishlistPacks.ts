@@ -29,7 +29,14 @@ export const THEME_PACKS: ThemePackMeta[] = [
     icon: '🎄',
     color: '#ef4444',
     defaultArtist: 'Holiday Classic',
-    keywords: ['silent night', 'jingle bells', 'deck the halls', 'merry christmas', 'joy to the world'],
+    keywords: ['silent night', 'jingle bells', 'deck the halls', 'merry christmas', 'joy to the world', 'carol of the bells'],
+  },
+  {
+    name: 'Glass Apiary',
+    icon: '🐝',
+    color: '#ca8a04',
+    defaultArtist: 'Glass Apiary',
+    keywords: ['glass apiary', 'finis mundi', 'ant queen', 'from above', 'oriole', 'heavy burden', 'toad', 'own the road', 'hornet'],
   },
   {
     name: 'Zelda: Ocarina Songs',
