@@ -3,6 +3,23 @@
   "intro": "What changed in each version, and why. Newest first. The Word copy is rebuilt from docs/change-log.json with: npm run docs",
   "entries": [
     {
+      "version": "v31",
+      "date": "2027-01-01",
+      "status": "Shipped: KeyStrike.apk rebuilt and pushed to GitHub (auto-deploys to GitHub Pages).",
+      "sections": [
+        {
+          "heading": "Smooth Easy & Medium per-measure speed ceilings (no verse-to-chorus drop-off)",
+          "what": [
+            "Aligned Easy (calm 2.8 / busy target 2.7 notes/sec) and Medium (calm 4.2 / busy target 4.0 notes/sec; bass 1.6 / 1.5) in src/engine/difficultyEngine.ts so busy choruses never feel sparser than calmer verses while keeping calm iconic walks 100% intact."
+          ],
+          "why": [
+            "Previously Easy's busy target (2.3 notes/sec) sat well below its calm threshold (3.1 notes/sec), creating a slight step-down when entering a busier chorus."
+          ],
+          "notes": []
+        }
+      ]
+    },
+    {
       "version": "v30",
       "date": "2027-01-01",
       "status": "Shipped: KeyStrike.apk rebuilt and pushed to GitHub (auto-deploys to GitHub Pages).",
