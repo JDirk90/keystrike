@@ -118,7 +118,7 @@ export const MidiModal: React.FC<MidiModalProps> = ({
             <Piano size={20} />
             <h2>MIDI Setup</h2>
             <span style={{ fontSize: 11, opacity: 0.55, marginLeft: 4 }}>
-              {isNative ? 'Android APK v26' : 'v26'}
+              {isNative ? 'Android APK v27' : 'v27'}
             </span>
           </div>
           <button className="icon-btn" onClick={onClose} aria-label="Close">

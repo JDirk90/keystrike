@@ -45,8 +45,8 @@ import type { NoteEvent, PlayDifficulty } from '../types';
  * .hardPlayerMinPress = 0 (Hard = full pedal like Expert) or a very large number (Hard = all auto).
  */
 export const PEDAL_SETTINGS = {
-  autoPedal: true,
-  showPedal: true,
+  autoPedal: false,
+  showPedal: false,
   hardPlayerMinPress: 1.5, // seconds: Hard players take presses at least this long
   maxPress: 15, // seconds: longer presses (after splitting) are glitches and ignored
   realLifts: true, // instant lift-and-press -> lift at the chord, press 0.1 s later

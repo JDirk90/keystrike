@@ -52,7 +52,7 @@ export const REACH_LIMITS: { everyone: number | null; littleHands: number | null
 };
 
 export const RELEASE_RULES = {
-  pedal: true, // A: pedal down at the hand's next note -> the earlier note's bar ends there
+  pedal: false, // A: off (v27) so broken MIDI pedal tracks don't chop up falling note bars
   singleLine: true, // B: a hand that never plays two notes at once -> each note ends at its next
 };
 

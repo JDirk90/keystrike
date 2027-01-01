@@ -599,6 +599,11 @@ export const PianoHighway: React.FC<PianoHighwayProps> = React.memo(({
   useEffect(() => {
     return () => {
       setAutoPedal(false);
+      if (sustainRef.current) {
+        sustainRef.current = false;
+        audioSynth.setSustain(false);
+        midiInput.sendSustain(false, propsRef.current.settings.rolandMidiChannel ?? 4);
+      }
       audioSynth.stopAll();
       midiInput.stopAllOutputNotes();
     };
@@ -815,12 +820,18 @@ export const PianoHighway: React.FC<PianoHighwayProps> = React.memo(({
       } = propsRef.current;
 
       if (ev.type === 'sustain') {
-        sustainRef.current = Boolean(ev.sustain);
-        audioSynth.setSustain(Boolean(ev.sustain));
+        const down = Boolean(ev.sustain);
+        if (sustainRef.current !== down) {
+          sustainRef.current = down;
+          audioSynth.setSustain(down);
+          // Forward your physical foot pedal to the piano's playback channel too so pressing
+          // the pedal adds sustain naturally in Listen mode and with Fill-In Notes.
+          midiInput.sendSustain(down, curSettings.rolandMidiChannel ?? 4);
+        }
         propsRef.current.onMidiActivity?.({
-          noteName: ev.sustain ? 'Sustain ON' : 'Sustain OFF',
+          noteName: down ? 'Sustain ON' : 'Sustain OFF',
           velocity: 0,
-          sustain: Boolean(ev.sustain),
+          sustain: down,
         });
         return;
       }

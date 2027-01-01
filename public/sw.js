@@ -1,5 +1,5 @@
-const CACHE_NAME = 'keystrike-v26';
-const ASSETS = ['/', '/index.html', '/icon-192.png', '/icon-512.png', '/manifest.webmanifest'];
+const CACHE_NAME = 'keystrike-v27';
+const ASSETS = ['./', './index.html', './icon-192.png', './icon-512.png', './manifest.webmanifest'];
 
 self.addEventListener('install', (event) => {
   event.waitUntil(

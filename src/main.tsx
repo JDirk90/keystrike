@@ -13,6 +13,6 @@ ReactDOM.createRoot(document.getElementById('root')!).render(
 // Register lightweight offline service worker for web PWA (skip inside native Android APK)
 if (!Capacitor.isNativePlatform() && 'serviceWorker' in navigator && import.meta.env.PROD) {
   window.addEventListener('load', () => {
-    navigator.serviceWorker.register('/sw.js').catch(() => undefined);
+    navigator.serviceWorker.register('./sw.js').catch(() => undefined);
   });
 }

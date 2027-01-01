@@ -109,6 +109,7 @@ function convertedSongsSyncPlugin(): Plugin {
 export default defineConfig(({ mode }) => {
   const useHttps = mode === 'https';
   return {
+    base: './',
     plugins: useHttps
       ? [react(), basicSsl(), convertedSongsSyncPlugin()]
       : [react(), convertedSongsSyncPlugin()],

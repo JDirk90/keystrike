@@ -3,6 +3,46 @@
   "intro": "What changed in each version, and why. Newest first. The Word copy is rebuilt from docs/change-log.json with: npm run docs",
   "entries": [
     {
+      "version": "v27",
+      "date": "2026-12-31",
+      "status": "Shipped: KeyStrike.apk rebuilt and pushed to GitHub (auto-deploys to GitHub Pages).",
+      "sections": [
+        {
+          "heading": "Free GitHub Pages web hosting",
+          "what": [
+            "Switched asset, icon, manifest, and offline service worker paths to relative (base: './') so KeyStrike runs cleanly on GitHub Pages at https://jdirk90.github.io/keystrike/ as well as inside the Android APK.",
+            "Added .github/workflows/deploy-pages.yml so every push to main automatically builds and updates the live web app on GitHub Pages."
+          ],
+          "why": [
+            "Replaces Netlify after hitting its monthly free credit cap — GitHub Pages is free with no monthly build-credit wall."
+          ],
+          "notes": []
+        },
+        {
+          "heading": "Smarter hand-splitter for 1-octave chords (no more random single-beat color flips)",
+          "what": [
+            "Updated HAND_SPLIT_TUNING in src/engine/handSplitter.ts with a gentle octaveStretch (0.5/semitone for spans 10..12) while keeping the steep stretch penalty (3.5/semitone) only beyond an octave (13+ semitones).",
+            "Bumped AUTO_HANDS_VERSION from 2 to 3 in src/engine/songParser.ts so every auto-split song already saved on your tablet, iPad, or PC automatically re-splits cleanly on load without re-importing."
+          ],
+          "why": [
+            "Previously, a normal 1-octave chord (like F4+C5+F5 in All of Me) got a heavy 9-point stretch penalty, which tricked the beam search into yanking the Left Hand 18 keys up for a single beat to steal F4 whenever Left Hand had a brief rest. Tested across all 152 library songs: eliminates all 33 boomerang single-beat steals on ground-truth two-hand songs (33 -> 0) and fixes All of Me."
+          ],
+          "notes": []
+        },
+        {
+          "heading": "Scripted pedal removed; live foot pedal works naturally everywhere (including Listen mode)",
+          "what": [
+            "Turned off scripted visual pedal bands/lines and automatic MIDI pedal playback (PEDAL_SETTINGS.showPedal = false, PEDAL_SETTINGS.autoPedal = false in src/engine/pedal.ts; RELEASE_RULES.pedal = false in src/engine/handReach.ts).",
+            "Forwarded your real physical sustain pedal (CC 64) to both the tablet synth and the piano's playback channel in src/components/PianoHighway.tsx, so pressing your foot pedal adds warm sustain live whenever you want — including during Listen mode."
+          ],
+          "why": [
+            "Audio-to-MIDI converters like Tsumugi routinely guess broken pedal data (e.g., 94% pedal-down on non-piano tracks like Ant Queen). Removing scripted pedal eliminates busywork fixing MIDI files, cleans up Hard/Expert screens, and lets players use the real foot pedal by ear as optional flavor."
+          ],
+          "notes": []
+        }
+      ]
+    },
+    {
       "version": "v26",
       "date": "2026-12-31",
       "status": "Shipped: KeyStrike.apk rebuilt, deployed to Netlify, and pushed to GitHub.",

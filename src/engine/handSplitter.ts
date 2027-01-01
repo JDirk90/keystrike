@@ -28,8 +28,9 @@ const MIDDLE_C = 60;
 
 /** Comfort weights (exported so the offline accuracy check can tune them). */
 export const HAND_SPLIT_TUNING = {
-  comfort: 9, // widest reach (semitones, a 6th) one hand plays without penalty
-  stretch: 3, // per semitone beyond the comfortable reach
+  comfort: 9, // widest reach (semitones, a 6th) one hand plays with zero penalty
+  octaveStretch: 0.5, // gentle nudge from 10..12 semitones (normal 7ths & octaves stay together!)
+  stretch: 3.5, // steep penalty per semitone beyond an octave (13..15)
   stretchLimit: 15, // beyond a 10th: practically unplayable
   impossible: 40,
   crowd: 50, // per note beyond five
@@ -73,9 +74,15 @@ function handCost(
   let cost = 0;
 
   // Stretch, counting keys this hand is still holding down
+  // Normal 7th/octave chords (10..12 semitones) get only a tiny nudge so the other hand never
+  // teleports across the keyboard for one beat to steal the bottom note of an octave chord.
   const holding = hand.end > t + 0.05;
   const span = holding ? Math.max(hi, hand.hi) - Math.min(lo, hand.lo) : hi - lo;
-  if (span > W.comfort) cost += (Math.min(span, W.stretchLimit) - W.comfort) * W.stretch;
+  if (span > W.comfort) {
+    const octPart = Math.min(span, 12) - W.comfort;
+    if (octPart > 0) cost += octPart * W.octaveStretch;
+    if (span > 12) cost += (Math.min(span, W.stretchLimit) - 12) * W.stretch;
+  }
   if (span > W.stretchLimit) cost += W.impossible + (span - W.stretchLimit) * W.stretch;
 
   const count = to - from;
