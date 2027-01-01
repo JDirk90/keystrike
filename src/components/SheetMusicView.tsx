@@ -249,13 +249,20 @@ export const SheetMusicView: React.FC<SheetMusicViewProps> = ({
   }, []);
 
   const fullPedal = useMemo(() => cleanPedal(song.pedal, song.notes), [song]);
+  const beatGrid = useMemo(() => computeBeatGrid(song), [song]);
   const keyboardSize = settings.keyboardSize ?? 88;
 
   // Exact same playable note chart as PianoHighway (so Sheet Music matches Easy/Med/Hard/Exp & Duet!)
   const playableNotes = useMemo(() => {
     const base = duetDifficulties
-      ? buildDuetNotes(song.notes, duetDifficulties.left, duetDifficulties.right, song.intensityTier ?? 5)
-      : buildDifficultyNotes(song.notes, playDifficulty, song.intensityTier ?? 5);
+      ? buildDuetNotes(
+          song.notes,
+          duetDifficulties.left,
+          duetDifficulties.right,
+          song.intensityTier ?? 5,
+          beatGrid
+        )
+      : buildDifficultyNotes(song.notes, playDifficulty, song.intensityTier ?? 5, beatGrid);
     const reached = applyHandReach(base, littleHands, fullPedal, rightLittleHands);
     const fitted = fitNotesToKeyboardSize(reached, keyboardSize);
     const fingered = assignFingerings(fitted, littleHands, rightLittleHands);
@@ -264,6 +271,7 @@ export const SheetMusicView: React.FC<SheetMusicViewProps> = ({
     );
   }, [
     song,
+    beatGrid,
     playDifficulty,
     duetDifficulties?.left,
     duetDifficulties?.right,

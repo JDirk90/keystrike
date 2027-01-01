@@ -101,6 +101,8 @@ export interface PlayerProfile {
   preferredDifficulty?: PlayDifficulty;
   preferredHandMode?: HandMode; // remembered L / Both / R preference until changed
   favoriteSongIds?: string[]; // per-player favorited song IDs
+  hiddenSongIds?: string[]; // per-player hidden song IDs (built-in or imported)
+  hiddenPacks?: string[]; // per-player hidden pack names
   soundChoice?: InstrumentId; // the player's pick in the Sound menu; undefined = each song's own sound
   littleHands?: boolean; // ✋ Little Hands: no chords or holds wider than a 5th (see engine/handReach.ts)
   badge?: string;

@@ -2,12 +2,13 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ChevronDown,
   ChevronsDownUp,
-  ChevronsUpDown,
+  EyeOff,
   FolderSync,
   GraduationCap,
   Headphones,
   Play,
   Plus,
+  RotateCcw,
   Search,
   Settings2,
   Star,
@@ -27,6 +28,7 @@ import type {
   SongData,
 } from '../types';
 import { formatDuration } from '../engine/musicUtils';
+import { computeBeatGrid } from '../engine/beatGrid';
 import { loadFoldedSections, saveFoldedSections } from '../storage/db';
 import { getSongSections, type PracticeSection } from '../engine/sections';
 import { applyHandReach } from '../engine/handReach';
@@ -55,6 +57,12 @@ interface LibraryViewProps {
   onSelectSong: (id: string | null) => void;
   favoriteIds: string[];
   onToggleFavorite: (songId: string) => void;
+  hiddenSongIds: string[];
+  hiddenPacks: string[];
+  onToggleHideSong: (songId: string) => void;
+  onToggleHidePack: (packName: string) => void;
+  onUnhideAll: () => void;
+  onDeletePack: (packName: string) => void;
   playDifficulty: PlayDifficulty;
   handMode?: HandMode;
   onChangeHandMode?: (hm: HandMode) => void;
@@ -106,6 +114,12 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
   onSelectSong,
   favoriteIds,
   onToggleFavorite,
+  hiddenSongIds,
+  hiddenPacks,
+  onToggleHideSong,
+  onToggleHidePack,
+  onUnhideAll,
+  onDeletePack,
   playDifficulty,
   handMode = 'both',
   onChangeHandMode,
@@ -129,17 +143,42 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
   const [searchQuery, setSearchQuery] = useState('');
   const [showOptions, setShowOptions] = useState(false);
   const [dragging, setDragging] = useState(false);
+  const [openSwipeKey, setOpenSwipeKey] = useState<string | null>(null);
+  const [showHiddenDrawer, setShowHiddenDrawer] = useState(false);
+  const swipeRef = useRef<{ key: string; startX: number; startY: number; swiped: boolean } | null>(null);
+  const suppressClickRef = useRef(false);
   const selectedRowRef = useRef<HTMLButtonElement | null>(null);
   const didInitialScrollRef = useRef(false);
 
   const profileMap = useMemo(() => new Map(profiles.map((p) => [p.id, p])), [profiles]);
+
+  const hiddenSongSet = useMemo(() => new Set(hiddenSongIds), [hiddenSongIds]);
+  const hiddenPackSet = useMemo(() => new Set(hiddenPacks), [hiddenPacks]);
+
+  const visibleSongs = useMemo(
+    () =>
+      songs.filter(
+        (s) => !hiddenSongSet.has(s.id) && !hiddenPackSet.has(s.pack || 'Custom Songs')
+      ),
+    [songs, hiddenSongSet, hiddenPackSet]
+  );
+
+  const hiddenSongList = useMemo(
+    () => songs.filter((s) => hiddenSongSet.has(s.id) && !hiddenPackSet.has(s.pack || 'Custom Songs')),
+    [songs, hiddenSongSet, hiddenPackSet]
+  );
+
+  const hiddenPackList = useMemo(() => {
+    const present = new Set(songs.map((s) => s.pack || 'Custom Songs'));
+    return hiddenPacks.filter((p) => present.has(p));
+  }, [songs, hiddenPacks]);
 
   const getTier = (s: SongData): number =>
     s.intensityTier ?? analyzeSongIntensity(s.notes, s.duration).tier;
 
   const filteredSongs = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
-    return songs.filter((s) => {
+    return visibleSongs.filter((s) => {
       if (!q) return true;
       return (
         s.title.toLowerCase().includes(q) ||
@@ -147,7 +186,7 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
         (s.pack || '').toLowerCase().includes(q)
       );
     });
-  }, [songs, searchQuery]);
+  }, [visibleSongs, searchQuery]);
 
   // Clear selection only if the currently selected song disappeared from the filtered list
   useEffect(() => {
@@ -359,15 +398,51 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
   const toggleFold = (key: string) =>
     updateFolded((next) => (next.has(key) ? next.delete(key) : next.add(key)));
   const foldAll = () => updateFolded((next) => sectionKeys.forEach((k) => next.add(k)));
-  const unfoldAll = () => updateFolded((next) => sectionKeys.forEach((k) => next.delete(k)));
   const allFolded = sectionKeys.length > 0 && sectionKeys.every((k) => folded.has(k));
-  const noneFolded = sectionKeys.every((k) => !folded.has(k));
 
-  const renderRibbonProps = (key: string) => ({
+  const makeSwipeHandlers = (key: string) => ({
+    onPointerDown: (e: React.PointerEvent) => {
+      if (e.button !== 0 && e.pointerType === 'mouse') return;
+      swipeRef.current = { key, startX: e.clientX, startY: e.clientY, swiped: false };
+    },
+    onPointerMove: (e: React.PointerEvent) => {
+      const s = swipeRef.current;
+      if (!s || s.key !== key) return;
+      const dx = e.clientX - s.startX;
+      const dy = e.clientY - s.startY;
+      if (!s.swiped && Math.abs(dx) > 30 && Math.abs(dx) > Math.abs(dy) * 1.25) {
+        s.swiped = true;
+        suppressClickRef.current = true;
+        if (dx < 0) setOpenSwipeKey(key);
+        else if (openSwipeKey === key) setOpenSwipeKey(null);
+      }
+    },
+    onPointerUp: () => {
+      if (swipeRef.current?.key === key) swipeRef.current = null;
+      if (suppressClickRef.current) {
+        window.setTimeout(() => {
+          suppressClickRef.current = false;
+        }, 60);
+      }
+    },
+    onPointerCancel: () => {
+      if (swipeRef.current?.key === key) swipeRef.current = null;
+      suppressClickRef.current = false;
+    },
+  });
+
+  const renderRibbonProps = (key: string, swipeKey?: string) => ({
     role: 'button' as const,
     tabIndex: 0,
     'aria-expanded': !isFolded(key),
-    onClick: () => !searching && toggleFold(key),
+    onClick: () => {
+      if (suppressClickRef.current) return;
+      if (swipeKey && openSwipeKey === swipeKey) {
+        setOpenSwipeKey(null);
+        return;
+      }
+      if (!searching) toggleFold(key);
+    },
     onKeyDown: (e: React.KeyboardEvent) => {
       if (!searching && (e.key === 'Enter' || e.key === ' ')) {
         e.preventDefault();
@@ -381,44 +456,102 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
     const best = myBestBySong.get(song.id);
     const tier = getTier(song);
     const packMeta = showPackAccent ? getPackMeta(song.pack || 'Custom Songs') : null;
+    const swipeKey = `song:${song.id}`;
+    const isSwiped = openSwipeKey === swipeKey;
+    const isFav = favoriteSet.has(song.id);
+    const canTrash = isAdmin && song.source === 'imported';
 
     return (
-      <button
+      <div
         key={song.id}
-        ref={isSelected ? selectedRowRef : undefined}
-        className={`song-row ${isSelected ? 'selected' : packMeta ? 'pack-accent' : ''}`}
-        style={!isSelected && packMeta ? packColorVar(packMeta.color) : undefined}
-        onClick={() => {
-          onSelectSong(song.id);
-          setShowOptions(false);
-        }}
-        onDoubleClick={() => onPlaySong(song, 'arcade')}
+        className={`swipe-wrap ${isSwiped ? (canTrash ? 'swipe-open-3' : 'swipe-open-2') : ''}`}
       >
-        <div className="song-row-main">
-          <span className="song-row-title">{song.title}</span>
-          <span className="song-row-artist">
-            {packMeta ? `${packMeta.icon} ${displayArtist(song)}` : displayArtist(song)}
-          </span>
+        <div className="swipe-actions" aria-hidden={!isSwiped}>
+          <button
+            type="button"
+            className={`swipe-act-btn fav ${isFav ? 'active' : ''}`}
+            onClick={() => {
+              onToggleFavorite(song.id);
+              setOpenSwipeKey(null);
+            }}
+            title={isFav ? 'Remove from Favorites' : 'Favorite'}
+            aria-label={isFav ? 'Remove from Favorites' : 'Favorite'}
+          >
+            <Star size={16} fill={isFav ? 'currentColor' : 'none'} />
+          </button>
+          <button
+            type="button"
+            className="swipe-act-btn hide"
+            onClick={() => {
+              onToggleHideSong(song.id);
+              setOpenSwipeKey(null);
+            }}
+            title="Hide for this player"
+            aria-label="Hide song"
+          >
+            <EyeOff size={16} />
+          </button>
+          {canTrash && (
+            <button
+              type="button"
+              className="swipe-act-btn trash"
+              onClick={() => {
+                setOpenSwipeKey(null);
+                if (window.confirm(`Delete "${song.title}" for everyone on this device?`)) {
+                  onDeleteSong(song.id);
+                }
+              }}
+              title="Delete song"
+              aria-label="Delete song"
+            >
+              <Trash2 size={16} />
+            </button>
+          )}
         </div>
 
-        <div className="song-row-right">
-          {showTierChip && (
-            <span className={`row-tier-chip ${getTierBand(tier)}`}>T{tier}</span>
-          )}
-          {best ? (
-            <>
-              <span className="row-stars">
-                {Array.from({ length: best.stars }).map((_, i) => (
-                  <Star key={i} size={11} fill="currentColor" />
-                ))}
-              </span>
-              <span className="row-score">{best.score.toLocaleString()}</span>
-            </>
-          ) : (
-            <span className="row-time">{formatDuration(song.duration)}</span>
-          )}
-        </div>
-      </button>
+        <button
+          ref={isSelected ? selectedRowRef : undefined}
+          className={`song-row swipe-content ${isSelected ? 'selected' : packMeta ? 'pack-accent' : ''}`}
+          style={!isSelected && packMeta ? packColorVar(packMeta.color) : undefined}
+          {...makeSwipeHandlers(swipeKey)}
+          onClick={() => {
+            if (suppressClickRef.current) return;
+            if (isSwiped) {
+              setOpenSwipeKey(null);
+              return;
+            }
+            if (openSwipeKey) setOpenSwipeKey(null);
+            onSelectSong(song.id);
+            setShowOptions(false);
+          }}
+          onDoubleClick={() => onPlaySong(song, 'arcade')}
+        >
+          <div className="song-row-main">
+            <span className="song-row-title">{song.title}</span>
+            <span className="song-row-artist">
+              {packMeta ? `${packMeta.icon} ${displayArtist(song)}` : displayArtist(song)}
+            </span>
+          </div>
+
+          <div className="song-row-right">
+            {showTierChip && (
+              <span className={`row-tier-chip ${getTierBand(tier)}`}>T{tier}</span>
+            )}
+            {best ? (
+              <>
+                <span className="row-stars">
+                  {Array.from({ length: best.stars }).map((_, i) => (
+                    <Star key={i} size={11} fill="currentColor" />
+                  ))}
+                </span>
+                <span className="row-score">{best.score.toLocaleString()}</span>
+              </>
+            ) : (
+              <span className="row-time">{formatDuration(song.duration)}</span>
+            )}
+          </div>
+        </button>
+      </div>
     );
   };
 
@@ -444,8 +577,9 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
   const playableNoteCount = useMemo(() => {
     if (!selectedSong) return 0;
     const littleHands = Boolean(profileMap.get(activeProfileId)?.littleHands);
+    const grid = computeBeatGrid(selectedSong);
     const chart = applyHandReach(
-      buildDifficultyNotes(selectedSong.notes, playDifficulty, selectedSong.intensityTier ?? 5),
+      buildDifficultyNotes(selectedSong.notes, playDifficulty, selectedSong.intensityTier ?? 5, grid),
       littleHands
     );
     return chart.filter(
@@ -518,15 +652,6 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
               disabled={searching || allFolded}
             >
               <ChevronsDownUp size={15} />
-            </button>
-            <button
-              className="icon-btn small"
-              title="Unfold all"
-              aria-label="Unfold all sections"
-              onClick={unfoldAll}
-              disabled={searching || noneFolded}
-            >
-              <ChevronsUpDown size={15} />
             </button>
           </div>
 
@@ -712,19 +837,58 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
               const beaten = packSongs.filter((s) => myBestBySong.has(s.id)).length;
               const cleared = beaten > 0 && beaten === packSongs.length;
               const foldKey = `pack:${packName}`;
+              const swipeKey = `pack-swipe:${packName}`;
+              const isSwiped = openSwipeKey === swipeKey;
+              const canTrashPack = isAdmin && packSongs.some((s) => s.source === 'imported');
               const shut = isFolded(foldKey);
               return (
                 <section key={packName} className={`tier-block ${shut ? 'folded' : ''}`}>
-                  <div className="tier-ribbon foldable" {...renderRibbonProps(foldKey)}>
-                    <span className="pack-stripe pack-tint-bg" style={{ ...packColorVar(meta.color), width: 22, height: 6 }} />
-                    <h2 className="tier-title">
-                      {meta.icon} {meta.name}
-                    </h2>
-                    <span className={`tier-count ${cleared ? 'cleared' : ''}`}>
-                      {cleared && <Star size={12} fill="currentColor" />}
-                      {beaten > 0 ? `${beaten} / ${packSongs.length}` : packSongs.length}
-                    </span>
-                    {!searching && <ChevronDown size={18} className="fold-chevron" />}
+                  <div className={`swipe-wrap pack-swipe-wrap ${isSwiped ? (canTrashPack ? 'swipe-open-2' : 'swipe-open-1') : ''}`}>
+                    <div className="swipe-actions" aria-hidden={!isSwiped}>
+                      <button
+                        type="button"
+                        className="swipe-act-btn hide"
+                        onClick={() => {
+                          onToggleHidePack(packName);
+                          setOpenSwipeKey(null);
+                        }}
+                        title={`Hide ${meta.name} for this player`}
+                        aria-label={`Hide ${meta.name}`}
+                      >
+                        <EyeOff size={16} />
+                      </button>
+                      {canTrashPack && (
+                        <button
+                          type="button"
+                          className="swipe-act-btn trash"
+                          onClick={() => {
+                            setOpenSwipeKey(null);
+                            if (window.confirm(`Delete all imported songs in "${meta.name}" for everyone on this device?`)) {
+                              onDeletePack(packName);
+                            }
+                          }}
+                          title={`Delete ${meta.name} pack`}
+                          aria-label={`Delete ${meta.name}`}
+                        >
+                          <Trash2 size={16} />
+                        </button>
+                      )}
+                    </div>
+                    <div
+                      className="tier-ribbon foldable swipe-content"
+                      {...makeSwipeHandlers(swipeKey)}
+                      {...renderRibbonProps(foldKey, swipeKey)}
+                    >
+                      <span className="pack-stripe pack-tint-bg" style={{ ...packColorVar(meta.color), width: 22, height: 6 }} />
+                      <h2 className="tier-title">
+                        {meta.icon} {meta.name}
+                      </h2>
+                      <span className={`tier-count ${cleared ? 'cleared' : ''}`}>
+                        {cleared && <Star size={12} fill="currentColor" />}
+                        {beaten > 0 ? `${beaten} / ${packSongs.length}` : packSongs.length}
+                      </span>
+                      {!searching && <ChevronDown size={18} className="fold-chevron" />}
+                    </div>
                   </div>
                   {!shut && (
                     <div className="pack-group">
@@ -734,6 +898,58 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
                 </section>
               );
             })
+          )}
+
+          {(hiddenPackList.length > 0 || hiddenSongList.length > 0) && (
+            <div className="hidden-drawer">
+              <div className="hidden-drawer-head">
+                <button
+                  type="button"
+                  className="hidden-drawer-toggle"
+                  onClick={() => setShowHiddenDrawer((v) => !v)}
+                >
+                  <EyeOff size={14} />
+                  <span>
+                    Hidden ({hiddenPackList.length > 0 ? `${hiddenPackList.length} pack${hiddenPackList.length === 1 ? '' : 's'}` : ''}
+                    {hiddenPackList.length > 0 && hiddenSongList.length > 0 ? ', ' : ''}
+                    {hiddenSongList.length > 0 ? `${hiddenSongList.length} song${hiddenSongList.length === 1 ? '' : 's'}` : ''})
+                  </span>
+                </button>
+                <button
+                  type="button"
+                  className="hidden-restore-all"
+                  onClick={() => {
+                    onUnhideAll();
+                    setShowHiddenDrawer(false);
+                  }}
+                >
+                  <RotateCcw size={12} /> Show All
+                </button>
+              </div>
+              {showHiddenDrawer && (
+                <div className="hidden-drawer-list">
+                  {hiddenPackList.map((packName) => {
+                    const meta = getPackMeta(packName);
+                    return (
+                      <div key={`hp-${packName}`} className="hidden-item-row">
+                        <span>{meta.icon} {meta.name} (Pack)</span>
+                        <button type="button" onClick={() => onToggleHidePack(packName)}>
+                          Show
+                        </button>
+                      </div>
+                    );
+                  })}
+                  {hiddenSongList.map((s) => (
+                    <div key={`hs-${s.id}`} className="hidden-item-row">
+                      <span>{s.title}</span>
+                      <button type="button" onClick={() => onToggleHideSong(s.id)}>
+                        Show
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
           )}
         </div>
       </div>

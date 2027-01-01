@@ -319,6 +319,10 @@ export const PianoHighway: React.FC<PianoHighwayProps> = React.memo(({
   const levelPedal = pedalSplit.player;
   const autoPedalSpans = pedalSplit.auto;
 
+  // Real time signature & verified beat grid (automatically finds steady tempo on placeholder-120
+  // songs and powers both beat lines and measure-aware adaptive difficulty).
+  const beatGrid = React.useMemo(() => (song ? computeBeatGrid(song) : null), [song]);
+
   // The notes this run uses: solo difficulty or mix-and-match Duet, then hand reach rules
   // (per-player Little Hands in Duet mode). Saved songs never change.
   const keyboardSize = settings.keyboardSize ?? 88;
@@ -333,9 +337,10 @@ export const PianoHighway: React.FC<PianoHighwayProps> = React.memo(({
                       song.notes,
                       duetDifficulties.left,
                       duetDifficulties.right,
-                      song.intensityTier ?? 5
+                      song.intensityTier ?? 5,
+                      beatGrid
                     )
-                  : buildDifficultyNotes(song.notes, playDifficulty, song.intensityTier ?? 5),
+                  : buildDifficultyNotes(song.notes, playDifficulty, song.intensityTier ?? 5, beatGrid),
                 littleHands,
                 fullPedal,
                 rightLittleHands
@@ -348,6 +353,7 @@ export const PianoHighway: React.FC<PianoHighwayProps> = React.memo(({
         : [],
     [
       song,
+      beatGrid,
       playDifficulty,
       duetDifficulties?.left,
       duetDifficulties?.right,
@@ -357,10 +363,6 @@ export const PianoHighway: React.FC<PianoHighwayProps> = React.memo(({
       keyboardSize,
     ]
   );
-
-  // Real time signature & verified beat grid (automatically finds steady tempo on placeholder-120
-  // songs and hides misleading horizontal lines on free rubato piano covers).
-  const beatGrid = React.useMemo(() => (song ? computeBeatGrid(song) : null), [song]);
 
   // Automatic loudness leveling so blasting 94% tracks and quiet 9-35% tracks play at the same level
   const songGain = React.useMemo(() => (song ? computeSongVolumeGain(song.notes) : 1), [song]);
@@ -2011,6 +2013,7 @@ export const PianoHighway: React.FC<PianoHighwayProps> = React.memo(({
       const rect = canvas.getBoundingClientRect();
       const y = e.clientY - rect.top;
       if (y < keyboardTopYRef.current && propsRef.current.mode !== 'freeplay') {
+        e.preventDefault();
         propsRef.current.onTogglePlay?.();
         return;
       }

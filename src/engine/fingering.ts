@@ -16,7 +16,8 @@ import { isBlackKey } from './musicUtils';
 type Finger = 1 | 2 | 3 | 4 | 5;
 
 const CHORD_WINDOW_SEC = 0.04;
-const REST_RESET_SEC = 0.42;
+const FULL_RESET_SEC = 2.2;
+const LOCAL_RANGE_WINDOW_SEC = 3.0;
 
 // Comfortable natural semitone span [minIdeal, maxIdeal, maxHard] for anatomical finger pairs (loF < hiF)
 const PAIR_SPAN: Record<string, [number, number, number]> = {
@@ -80,21 +81,53 @@ function candidateGrips(pitches: number[], isRight: boolean, littleHands: boolea
   return feasible.length > 0 ? feasible : grips;
 }
 
-/** Intrinsic ergonomic cost of playing a chord/note with these fingers. */
-function staticCost(pitches: number[], fingers: Finger[], littleHands: boolean): number {
+/**
+ * Intrinsic ergonomic cost of playing a chord/note with these fingers,
+ * anchored to where the note sits in the hand's local 3-second pitch range [localLo, localHi].
+ */
+function staticCost(
+  pitches: number[],
+  fingers: Finger[],
+  isRight: boolean,
+  littleHands: boolean,
+  localLo: number,
+  localHi: number
+): number {
   let cost = 0;
+  const localSpan = localHi - localLo;
   for (let i = 0; i < pitches.length; i++) {
     const m = pitches[i];
     const f = fingers[i];
     const black = isBlackKey(m);
     if (black) {
       if (f === 1) cost += 3.6;
-      else if (f === 5) cost += 2.2;
+      else if (f === 5) cost += 1.6;
     }
-    // Gentle tie-breaker: middle fingers slightly preferred on single notes
-    if (pitches.length === 1) {
-      if (f === 4) cost += 0.25;
-      else if (f === 5) cost += 0.35;
+
+    // Anchor finger choice to where this note sits in the hand's local neighborhood:
+    // RH: bottom of local range -> 1 (thumb), top of local range -> 5 (pinky)
+    // LH: bottom of local range -> 5 (pinky), top of local range -> 1 (thumb)
+    if (localSpan >= 3) {
+      const pos = Math.max(0, Math.min(1, (m - localLo) / localSpan));
+      const ideal = isRight ? 1 + 4 * pos : 5 - 4 * pos;
+      cost += Math.abs(f - ideal) * 0.55;
+
+      // Never put thumb (1) or index (2) on the extreme outer edge of the hand's range
+      // (highest key in RH, lowest key in LH) unless forced by a chord!
+      if (pitches.length === 1) {
+        if (isRight && m >= localHi && localSpan >= 5 && f <= 2) {
+          cost += f === 1 ? 3.5 : 2.2;
+        } else if (!isRight && m <= localLo && localSpan >= 5 && f <= 2) {
+          cost += f === 1 ? 3.5 : 2.2;
+        }
+      }
+    } else if (pitches.length === 1) {
+      // Single-note / narrow neighborhood: gently prefer 3 (or 5 on very low LH bass notes)
+      if (!isRight && m < 52) {
+        cost += Math.abs(f - 5) * 0.4;
+      } else {
+        cost += Math.abs(f - 3) * 0.18;
+      }
     }
   }
   // Internal chord stretch comfort
@@ -118,16 +151,17 @@ function transitionCost(
   isRight: boolean,
   littleHands: boolean
 ): number {
-  // Musical rest: hand lifts and resets naturally
-  if (gapSec >= REST_RESET_SEC) {
-    // Tiny continuity bonus if staying on same key across a moderate rest
+  // Long silence (> 2.2s): hand lifts and resets completely
+  if (gapSec >= FULL_RESET_SEC) {
     if (prevPitches.length === 1 && curPitches.length === 1 && prevPitches[0] === curPitches[0]) {
       return prevFingers[0] === curFingers[0] ? 0 : 0.4;
     }
     return 0;
   }
 
-  const speedFactor = gapSec < 0.14 ? 1.35 : gapSec < 0.28 ? 1.0 : 0.7;
+  // Smoothly scale continuity across moderate pauses (0.4s..2.2s) instead of wiping hand memory
+  const speedFactor =
+    gapSec < 0.14 ? 1.35 : gapSec < 0.28 ? 1.0 : gapSec < 0.6 ? 0.65 : gapSec < 1.2 ? 0.4 : 0.22;
 
   // Compare anchor notes (melody top for right hand chords, bass bottom for left hand chords, or exact single notes)
   const pIdx = isRight ? prevPitches.length - 1 : 0;
@@ -213,10 +247,32 @@ function solveHand(notes: NoteEvent[], isRight: boolean, littleHands: boolean): 
 
   const M = moments.length;
   const pitchesList = moments.map((m) => m.map((n) => n.midi));
+  const timesList = moments.map((m) => m[0].time);
   const gripsList = pitchesList.map((ps) => candidateGrips(ps, isRight, littleHands));
 
+  // Precompute each moment's local 3-second pitch neighborhood [localLo, localHi]
+  const localRanges: Array<[number, number]> = new Array(M);
+  for (let i = 0; i < M; i++) {
+    const t = timesList[i];
+    let lo = pitchesList[i][0];
+    let hi = pitchesList[i][pitchesList[i].length - 1];
+    for (let j = i - 1; j >= 0 && t - timesList[j] <= LOCAL_RANGE_WINDOW_SEC; j--) {
+      const ps = pitchesList[j];
+      if (ps[0] < lo) lo = ps[0];
+      if (ps[ps.length - 1] > hi) hi = ps[ps.length - 1];
+    }
+    for (let j = i + 1; j < M && timesList[j] - t <= LOCAL_RANGE_WINDOW_SEC; j++) {
+      const ps = pitchesList[j];
+      if (ps[0] < lo) lo = ps[0];
+      if (ps[ps.length - 1] > hi) hi = ps[ps.length - 1];
+    }
+    localRanges[i] = [lo, hi];
+  }
+
   // Viterbi DP tables
-  let prevCosts = gripsList[0].map((g) => staticCost(pitchesList[0], g, littleHands));
+  let prevCosts = gripsList[0].map((g) =>
+    staticCost(pitchesList[0], g, isRight, littleHands, localRanges[0][0], localRanges[0][1])
+  );
   const back: Int32Array[] = new Array(M);
 
   for (let i = 1; i < M; i++) {
@@ -227,9 +283,10 @@ function solveHand(notes: NoteEvent[], isRight: boolean, littleHands: boolean): 
     const prevGrips = gripsList[i - 1];
     const curCosts = new Array<number>(curGrips.length);
     const bp = new Int32Array(curGrips.length);
+    const [locLo, locHi] = localRanges[i];
 
     for (let c = 0; c < curGrips.length; c++) {
-      const sCost = staticCost(pitchesList[i], curGrips[c], littleHands);
+      const sCost = staticCost(pitchesList[i], curGrips[c], isRight, littleHands, locLo, locHi);
       let bestCost = Infinity;
       let bestP = 0;
       for (let p = 0; p < prevGrips.length; p++) {

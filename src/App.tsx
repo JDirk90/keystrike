@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Capacitor } from '@capacitor/core';
 import {
   ArrowLeft,
   BookOpen,
@@ -7,6 +8,8 @@ import {
   ChevronRight,
   Flame,
   Layers,
+  Maximize2,
+  Minimize2,
   Minus,
   Moon,
   Music,
@@ -182,7 +185,35 @@ export function App() {
   const [showDuetModal, setShowDuetModal] = useState(false);
   const [duet, setDuet] = useState<DuetConfig | null>(null);
   const [showPracticePanel, setShowPracticePanel] = useState(false);
+  const pauseOpenedAtRef = useRef<number>(0);
+  const openPauseMenu = useCallback(() => {
+    audioSynth.unlock();
+    pauseOpenedAtRef.current = performance.now();
+    setIsPlaying(false);
+    setShowPracticePanel(true);
+  }, []);
   const [showSheetMusic, setShowSheetMusic] = useState(false);
+
+  // Full-screen toggle for web browsers (hidden inside native Android APK or unsupported browsers)
+  const canFullscreen =
+    !Capacitor.isNativePlatform() &&
+    typeof document !== 'undefined' &&
+    Boolean(document.fullscreenEnabled);
+  const [isFullscreen, setIsFullscreen] = useState(false);
+  useEffect(() => {
+    if (!canFullscreen) return;
+    const onFs = () => setIsFullscreen(Boolean(document.fullscreenElement));
+    document.addEventListener('fullscreenchange', onFs);
+    return () => document.removeEventListener('fullscreenchange', onFs);
+  }, [canFullscreen]);
+  const toggleFullscreen = useCallback(() => {
+    if (!canFullscreen) return;
+    if (document.fullscreenElement) {
+      document.exitFullscreen().catch(() => undefined);
+    } else {
+      document.documentElement.requestFullscreen().catch(() => undefined);
+    }
+  }, [canFullscreen]);
 
   // MIDI devices & activity
   const [midiDevices, setMidiDevices] = useState<MidiDeviceSummary[]>([]);
@@ -601,6 +632,42 @@ export function App() {
     setImportedSongs((prev) => prev.filter((s) => s.id !== id));
   };
 
+  const handleDeletePack = async (packName: string) => {
+    const toDelete = importedSongs.filter((s) => (s.pack || 'Custom Songs') === packName);
+    if (toDelete.length === 0) return;
+    await Promise.all(toDelete.map((s) => deleteImportedSong(s.id)));
+    const ids = new Set(toDelete.map((s) => s.id));
+    setImportedSongs((prev) => prev.filter((s) => !ids.has(s.id)));
+    setToast({ ok: true, text: `Removed ${toDelete.length} song${toDelete.length === 1 ? '' : 's'} from ${packName}` });
+  };
+
+  const handleToggleHideSong = (songId: string) => {
+    if (!activeProfile) return;
+    const cur = activeProfile.hiddenSongIds ?? [];
+    const exists = cur.includes(songId);
+    const next = exists ? cur.filter((id) => id !== songId) : [...cur, songId];
+    const updated: PlayerProfile = { ...activeProfile, hiddenSongIds: next };
+    setProfiles((prev) => prev.map((p) => (p.id === updated.id ? updated : p)));
+    saveProfile(updated).catch(() => undefined);
+  };
+
+  const handleToggleHidePack = (packName: string) => {
+    if (!activeProfile) return;
+    const cur = activeProfile.hiddenPacks ?? [];
+    const exists = cur.includes(packName);
+    const next = exists ? cur.filter((name) => name !== packName) : [...cur, packName];
+    const updated: PlayerProfile = { ...activeProfile, hiddenPacks: next };
+    setProfiles((prev) => prev.map((p) => (p.id === updated.id ? updated : p)));
+    saveProfile(updated).catch(() => undefined);
+  };
+
+  const handleUnhideAll = () => {
+    if (!activeProfile) return;
+    const updated: PlayerProfile = { ...activeProfile, hiddenSongIds: [], hiddenPacks: [] };
+    setProfiles((prev) => prev.map((p) => (p.id === updated.id ? updated : p)));
+    saveProfile(updated).catch(() => undefined);
+  };
+
   const handleClearImportedSongs = async () => {
     await clearAllImportedSongs();
     setImportedSongs([]);
@@ -841,6 +908,17 @@ export function App() {
             >
               {settings.theme === 'neon' ? <Sun size={16} /> : <Moon size={16} />}
             </button>
+
+            {canFullscreen && (
+              <button
+                className={`icon-btn ${isFullscreen ? 'active' : ''}`}
+                onClick={toggleFullscreen}
+                title={isFullscreen ? 'Exit Full Screen' : 'Full Screen'}
+                aria-label={isFullscreen ? 'Exit Full Screen' : 'Full Screen'}
+              >
+                {isFullscreen ? <Minimize2 size={16} /> : <Maximize2 size={16} />}
+              </button>
+            )}
           </div>
 
           <div className="welcome-center">
@@ -1009,6 +1087,17 @@ export function App() {
             >
               {settings.theme === 'neon' ? <Sun size={16} /> : <Moon size={16} />}
             </button>
+
+            {canFullscreen && (
+              <button
+                className={`icon-btn ${isFullscreen ? 'active' : ''}`}
+                onClick={toggleFullscreen}
+                title={isFullscreen ? 'Exit Full Screen' : 'Full Screen'}
+                aria-label={isFullscreen ? 'Exit Full Screen' : 'Full Screen'}
+              >
+                {isFullscreen ? <Minimize2 size={16} /> : <Maximize2 size={16} />}
+              </button>
+            )}
           </div>
         </header>
       ) : (
@@ -1018,7 +1107,15 @@ export function App() {
               <ArrowLeft size={26} />
             </button>
             <div className="hud-song-info">
-              <strong>{mode === 'freeplay' ? 'FREE JAM' : activeSong?.title}</strong>
+              <strong
+                className={
+                  mode !== 'freeplay' && (activeSong?.title.length ?? 0) > 22
+                    ? 'hud-title-long'
+                    : undefined
+                }
+              >
+                {mode === 'freeplay' ? 'FREE JAM' : activeSong?.title}
+              </strong>
               <span className="hud-sub">
                 {mode === 'freeplay'
                   ? isHardwareConnected
@@ -1054,6 +1151,14 @@ export function App() {
                     title="Restart"
                   >
                     <RotateCcw size={22} />
+                  </button>
+                  <button
+                    className="icon-btn hud-btn hud-rewind-btn"
+                    onClick={() => handleSeek(Math.max(0, currentTime - 5))}
+                    title="Rewind 5 seconds"
+                    aria-label="Rewind 5 seconds"
+                  >
+                    -5s
                   </button>
                   {activeSections.length > 1 && (
                     <button
@@ -1191,8 +1296,7 @@ export function App() {
                     setShowPracticePanel(false);
                     setIsPlaying(true);
                   } else {
-                    setIsPlaying(false);
-                    setShowPracticePanel(true);
+                    openPauseMenu();
                   }
                 }}
                 title="Settings & Pause Menu"
@@ -1236,6 +1340,12 @@ export function App() {
             onSelectSong={setSelectedSongId}
             favoriteIds={activeProfile?.favoriteSongIds ?? []}
             onToggleFavorite={handleToggleFavorite}
+            hiddenSongIds={activeProfile?.hiddenSongIds ?? []}
+            hiddenPacks={activeProfile?.hiddenPacks ?? []}
+            onToggleHideSong={handleToggleHideSong}
+            onToggleHidePack={handleToggleHidePack}
+            onUnhideAll={handleUnhideAll}
+            onDeletePack={handleDeletePack}
             playDifficulty={playDifficulty}
             handMode={handMode}
             onChangeHandMode={handleChangeHandMode}
@@ -1291,11 +1401,7 @@ export function App() {
               onStatsUpdate={setStats}
               onSongComplete={handleSongComplete}
               onMidiActivity={setLastMidiActivity}
-              onTogglePlay={() => {
-                audioSynth.unlock();
-                setIsPlaying(false);
-                setShowPracticePanel(true);
-              }}
+              onTogglePlay={openPauseMenu}
             />
 
             {showSheetMusic && activeSong && mode !== 'freeplay' && (
@@ -1316,24 +1422,23 @@ export function App() {
                 currentTime={currentTime}
                 isWaiting={isWaiting}
                 onSeek={handleSeek}
-                onOpenPauseMenu={() => {
-                  audioSynth.unlock();
-                  setIsPlaying(false);
-                  setShowPracticePanel(true);
-                }}
+                onOpenPauseMenu={openPauseMenu}
               />
             )}
 
             {showPracticePanel && mode !== 'freeplay' && (
               <div
                 className="pause-backdrop"
-                onClick={() => {
+                onPointerDown={(e) => {
+                  if (e.target !== e.currentTarget) return;
+                  if (performance.now() - pauseOpenedAtRef.current < 300) return;
+                  e.preventDefault();
                   audioSynth.unlock();
                   setShowPracticePanel(false);
                   setIsPlaying(true);
                 }}
               >
-                <div className="pause-modal" onClick={(e) => e.stopPropagation()}>
+                <div className="pause-modal" onPointerDown={(e) => e.stopPropagation()} onClick={(e) => e.stopPropagation()}>
                   <div className="pause-modal-head">
                     <div className="pause-modal-title">
                       <h2>{activeSong?.title ?? 'Paused'}</h2>
@@ -1356,11 +1461,15 @@ export function App() {
                   </div>
 
                   <div className="pause-modal-body">
+                    {(() => {
+                      const activePal = NOTE_PALETTES[settings.notePalette ?? 'phantom'] ?? NOTE_PALETTES.phantom;
+                      return (
+                        <>
                     {/* GROUP 1: PLAY SETUP */}
                     <div className="pause-section">
                       <div className="pause-grid-2">
                         <div className="pause-field">
-                          <span className="pause-label">Mode</span>
+                          <span className="pause-label">▶ Mode</span>
                           <div className="segmented-control pause-seg pause-seg-3">
                             {(
                               [
@@ -1385,7 +1494,7 @@ export function App() {
                         </div>
 
                         <div className="pause-field">
-                          <span className="pause-label">View</span>
+                          <span className="pause-label">🎼 View</span>
                           <div className="segmented-control pause-seg pause-seg-2">
                             <button
                               type="button"
@@ -1408,7 +1517,7 @@ export function App() {
                       {!duet ? (
                         <div className="pause-grid-2">
                           <div className="pause-field">
-                            <span className="pause-label">Hands</span>
+                            <span className="pause-label">✋ Hands</span>
                             <div className="segmented-control hand-ctrl pause-seg pause-seg-3">
                               <button
                                 type="button"
@@ -1418,6 +1527,7 @@ export function App() {
                                   handleChangeHandMode('left');
                                 }}
                               >
+                                <span className="hand-mini-dot" style={{ background: activePal.leftFill }} />
                                 Left
                               </button>
                               <button
@@ -1435,13 +1545,14 @@ export function App() {
                                   handleChangeHandMode('right');
                                 }}
                               >
+                                <span className="hand-mini-dot" style={{ background: activePal.rightFill }} />
                                 Right
                               </button>
                             </div>
                           </div>
 
                           <div className="pause-field">
-                            <span className="pause-label">Difficulty</span>
+                            <span className="pause-label">⚡ Difficulty</span>
                             <div className="pause-diff-pills">
                               {(['easy', 'medium', 'hard', 'expert'] as const).map((d) => (
                                 <button
@@ -1502,19 +1613,31 @@ export function App() {
                     <div className="pause-section">
                       <div className="pause-grid-2">
                         <div className="pause-field">
-                          <span className="pause-label">On Notes</span>
+                          <span className="pause-label">🎹 On Notes</span>
                           <div className="segmented-control pause-seg pause-seg-3">
-                            {(['finger', 'letter', 'off'] as const).map((opt) => {
+                            {(
+                              [
+                                { id: 'finger', glyph: '1', label: 'Finger' },
+                                { id: 'letter', glyph: 'C', label: 'Letter' },
+                                { id: 'off', glyph: '', label: 'Off' },
+                              ] as const
+                            ).map((opt) => {
                               const cur = settings.noteDisplay ?? 'finger';
-                              const label = opt === 'finger' ? 'Finger' : opt === 'letter' ? 'Letter' : 'Off';
                               return (
                                 <button
-                                  key={opt}
+                                  key={opt.id}
                                   type="button"
-                                  className={cur === opt ? 'active' : ''}
-                                  onClick={() => updateSettings({ noteDisplay: opt })}
+                                  className={cur === opt.id ? 'active' : ''}
+                                  onClick={() => updateSettings({ noteDisplay: opt.id })}
                                 >
-                                  {label}
+                                  <span
+                                    className="mini-note-chip"
+                                    style={{ background: activePal.rightFill }}
+                                    aria-hidden="true"
+                                  >
+                                    {opt.glyph}
+                                  </span>
+                                  <span>{opt.label}</span>
                                 </button>
                               );
                             })}
@@ -1522,7 +1645,7 @@ export function App() {
                         </div>
 
                         <div className="pause-field">
-                          <span className="pause-label">Note Colors</span>
+                          <span className="pause-label">🎨 Note Colors</span>
                           {(() => {
                             const byNote = shouldUseRainbow(settings.noteColorMode, playDifficulty, mode);
                             return (
@@ -1532,14 +1655,19 @@ export function App() {
                                   className={!byNote ? 'active' : ''}
                                   onClick={() => updateSettings({ noteColorMode: 'hands' })}
                                 >
-                                  By Hand
+                                  <span className="pal-swatches mini-swatches">
+                                    <i style={{ background: activePal.leftFill }} />
+                                    <i style={{ background: activePal.rightFill }} />
+                                  </span>
+                                  <span>By Hand</span>
                                 </button>
                                 <button
                                   type="button"
                                   className={byNote ? 'active' : ''}
                                   onClick={() => updateSettings({ noteColorMode: 'rainbow' })}
                                 >
-                                  By Note
+                                  <span className="rainbow-mini-bar" aria-hidden="true" />
+                                  <span>By Note</span>
                                 </button>
                               </div>
                             );
@@ -1600,6 +1728,9 @@ export function App() {
                         </button>
                       </div>
                     </div>
+                        </>
+                      );
+                    })()}
                   </div>
 
                   {/* FOOTER: SUBTLE SHORTCUTS + BIG RESUME */}
@@ -1622,6 +1753,16 @@ export function App() {
                         <Music size={16} />
                         <span>Sound</span>
                       </button>
+                      {canFullscreen && (
+                        <button
+                          type="button"
+                          className="pause-tool-btn"
+                          onClick={toggleFullscreen}
+                          title={isFullscreen ? 'Exit Full Screen' : 'Full Screen'}
+                        >
+                          {isFullscreen ? <Minimize2 size={16} /> : <Maximize2 size={16} />}
+                        </button>
+                      )}
                     </div>
 
                     <button

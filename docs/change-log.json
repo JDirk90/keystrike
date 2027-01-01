@@ -3,6 +3,70 @@
   "intro": "What changed in each version, and why. Newest first. The Word copy is rebuilt from docs/change-log.json with: npm run docs",
   "entries": [
     {
+      "version": "v29",
+      "date": "2027-01-01",
+      "status": "Shipped: KeyStrike.apk rebuilt and pushed to GitHub (auto-deploys to GitHub Pages).",
+      "sections": [
+        {
+          "heading": "Measure-aware adaptive difficulty (preserves calm iconic melodies & crawls)",
+          "what": [
+            "Replaced the global flat time-gap thinning on Easy and Medium in src/engine/difficultyEngine.ts with measure-aware adaptive thinning (pickMeasureAdaptive), powered by each song's beatGrid.",
+            "Calm measures (low local notes/sec, like The Heavy Burden (Toad)'s slow 0.40s walk or quiet intros) now keep every iconic melody note intact — even in Tier 8–10 boss tracks.",
+            "Busy measures (rapid flurries) thin only that busy measure down to a comfortable finger speed, prioritizing Beat 1 downbeats, strong beats, smooth stepwise crawls, and Left-Hand bass root changes instead of drifting off-beat."
+          ],
+          "why": [
+            "Previously, a Tier 8 song used one global 0.50s stopwatch everywhere, which chopped every second note out of slow 0.40s iconic melodies like Toad's keyboard walk. Tested on Toad, Ant Queen, Hornet, Fur Elise, Clair de Lune, Canon in D, and Flight of the Bumblebee: restores 100% of Toad's slow crawl on Easy & Medium while keeping frantic sections comfortably playable."
+          ],
+          "notes": []
+        },
+        {
+          "heading": "Mobile controls: swipe-to-hide/favorite/trash, -5s rewind, bigger scrubber, full-screen, & visual Pause menu",
+          "what": [
+            "Added swipe-left actions on every song row (Favorite ★, Hide for this player, and for Player 1 on imported songs: Trash 🗑) and on every Pack header in Packs view (Hide Pack, and for Player 1: Trash Pack — no Favorite on packs). Hidden songs and packs save per player profile (hiddenSongIds, hiddenPacks) with a quiet Hidden restore drawer at the bottom of the list.",
+            "Removed the redundant Unfold All button from the song list toolbar, keeping only Fold All.",
+            "Added a -5s quick-rewind button right in the in-song top transport bar, and made the progress bar track and drag handle noticeably thicker and easier to grab on touchscreens.",
+            "Added a Full-Screen toggle in the top-right of the library bar (and inside Pause & Settings footer) for web browsers like GitHub Pages.",
+            "Upgraded the Pause & Settings menu for instant scanning: icons on every label, active color-scheme dots on Left/Right hands, mini falling-note previews (1 / C / blank) on On Notes, and a rainbow bar on By Note."
+          ],
+          "why": [
+            "Makes browsing large song bundles effortless on a tablet or iPad (e.g. hiding video game packs per player without deleting them for everyone else) and makes the in-song Pause & Settings menu readable at a single glance."
+          ],
+          "notes": []
+        },
+        {
+          "heading": "Fix tap-to-pause instantly unpausing on touchscreens",
+          "what": [
+            "Prevented the trailing click event from a canvas pointerdown tap from immediately hitting the newly opened Pause & Settings backdrop and unpausing the song (added e.preventDefault() on the highway tap, switched the backdrop dismissal to onPointerDown, and added a 300ms guard after opening)."
+          ],
+          "why": [
+            "On touchscreens (and when tapping near the edges of the highway), lifting your finger right after opening the pause menu fired a synthetic click on the dimmed backdrop 30ms later, making the song immediately unpause itself."
+          ],
+          "notes": []
+        },
+        {
+          "heading": "Smarter finger numbering at hand edges & longer hand memory",
+          "what": [
+            "Updated src/engine/fingering.ts to anchor each note to its hand's 3-second local pitch range (mapping the highest Right-Hand keys and lowest Left-Hand bass keys naturally to pinky 5 instead of thumb 1 or index 2).",
+            "Removed the blanket single-note penalty on fingers 4 and 5, and replaced the 0.42s full hand-memory reset with smooth decay up to 2.2s."
+          ],
+          "why": [
+            "Previously, after any 0.42s pause, the solver forgot where the hand was and penalized 4 and 5, which put 1 on the farthest-left bass note and 2 on the farthest-right high note. Audited across all 26 bundled MIDIs: 99.1% of highest RH keys and 96.7% of lowest LH keys now get anatomically sane fingers."
+          ],
+          "notes": []
+        },
+        {
+          "heading": "Long song titles fit cleanly in the top bar",
+          "what": [
+            "Locked the left title column inside its own bounds in src/index.css so long titles (like In the Hall of the Mountain King) never bleed behind the center controls, and automatically shrink/wrap titles longer than 22 characters onto two crisp lines."
+          ],
+          "why": [
+            "Long titles were hiding behind the transport buttons after widening the top-bar controls."
+          ],
+          "notes": []
+        }
+      ]
+    },
+    {
       "version": "v28",
       "date": "2026-12-31",
       "status": "Shipped: KeyStrike.apk rebuilt and pushed to GitHub (auto-deploys to GitHub Pages).",

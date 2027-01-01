@@ -312,19 +312,160 @@ function pickReachableChord(
   }
 }
 
+interface MeasureGridHint {
+  bpm: number;
+  phase: number;
+  beatsPerMeasure: number;
+}
+
+interface AdaptivePickOpts {
+  calmNps: number;
+  targetNps: number;
+  minGapBase: number;
+  minGapStepwise: number;
+  minPerBar: number;
+  isLeft: boolean;
+}
+
+/**
+ * Measure-aware adaptive note selector (measures for musical rhythm + seconds for finger speed):
+ *  - Calm measures (low local notes/sec, like Toad's slow crawl or quiet intros) keep ALL
+ *    melody notes intact instead of chopping every second note.
+ *  - Busy measures (rapid boss flurries) thin ONLY that busy measure down to a comfortable
+ *    finger pace, prioritizing Beat 1 downbeats, strong beats, smooth stepwise crawls, and
+ *    bass root changes so you always play the recognizable heart of the bar.
+ */
+function pickMeasureAdaptive(
+  groups: NoteEvent[][],
+  beatGrid: MeasureGridHint | null | undefined,
+  opts: AdaptivePickOpts,
+  keptIds: Set<string>
+): void {
+  if (groups.length === 0) return;
+
+  const bpm = beatGrid?.bpm && beatGrid.bpm > 20 && beatGrid.bpm < 300 ? beatGrid.bpm : 120;
+  const beatSec = 60 / bpm;
+  const bpmBar = Math.max(2, Math.min(6, Math.round(beatGrid?.beatsPerMeasure ?? 4)));
+  const measureSec = Math.max(1.2, Math.min(3.5, beatSec * bpmBar));
+  const phase = beatGrid?.phase ?? 0;
+
+  // Bucket moments into musical measures
+  const byMeasure = new Map<number, number[]>();
+  for (let i = 0; i < groups.length; i++) {
+    const t = groups[i][0].time;
+    const mIdx = Math.floor((t - phase + 0.04) / measureSec);
+    let arr = byMeasure.get(mIdx);
+    if (!arr) {
+      arr = [];
+      byMeasure.set(mIdx, arr);
+    }
+    arr.push(i);
+  }
+
+  const repNote = (idx: number): NoteEvent => {
+    const g = groups[idx];
+    return opts.isLeft ? g[0] : g[g.length - 1];
+  };
+
+  let lastKeptTime = -10;
+  let lastKeptMidi = -1;
+
+  const sortedMeasures = Array.from(byMeasure.keys()).sort((a, b) => a - b);
+  for (const mIdx of sortedMeasures) {
+    const idxs = byMeasure.get(mIdx)!;
+    const localNps = idxs.length / measureSec;
+    const mStart = phase + mIdx * measureSec;
+
+    const scored = idxs.map((idx, posInBar) => {
+      const n = repNote(idx);
+      const rel = n.time - mStart;
+      const beatPos = rel / beatSec;
+      const distDownbeat = Math.min(Math.abs(rel), Math.abs(rel - measureSec));
+      const distBeat = Math.abs(rel - Math.round(beatPos) * beatSec);
+      const distHalf = Math.abs(rel - (Math.round(beatPos * 2) / 2) * beatSec);
+
+      let score = 0;
+      if (distDownbeat <= 0.065) score += 4.5; // Beat 1 downbeat
+      else if (distBeat <= 0.065) score += 2.6; // Strong beats (2, 3, 4)
+      else if (distHalf <= 0.06) score += 1.1; // Half-beats (8th notes)
+
+      // Protect smooth stepwise crawls / melodic walks over repeated filler or wild leaps
+      if (posInBar > 0) {
+        const prev = repNote(idxs[posInBar - 1]);
+        const semi = Math.abs(n.midi - prev.midi);
+        if (semi >= 1 && semi <= 4) score += 1.8;
+        else if (semi >= 5 && semi <= 7) score += 0.7;
+        else if (semi === 0 && !opts.isLeft) score -= 0.4;
+      } else {
+        score += 1.0;
+      }
+
+      // Highlight bass harmony changes in the Left Hand
+      if (opts.isLeft && posInBar > 0) {
+        const prev = repNote(idxs[posInBar - 1]);
+        if (n.midi % 12 !== prev.midi % 12) score += 2.0;
+      }
+
+      if (n.duration >= 0.32) score += 0.9;
+      score += n.velocity * 1.2;
+
+      return { idx, n, score };
+    });
+
+    if (localNps <= opts.calmNps) {
+      // Calm measure: preserve every musical note that stays physically comfortable
+      for (const item of scored) {
+        const gap = item.n.time - lastKeptTime;
+        const semi = lastKeptMidi >= 0 ? Math.abs(item.n.midi - lastKeptMidi) : 99;
+        const neededGap = semi >= 1 && semi <= 4 ? opts.minGapStepwise : opts.minGapBase;
+        if (gap >= neededGap) {
+          keptIds.add(item.n.id);
+          lastKeptTime = item.n.time;
+          lastKeptMidi = item.n.midi;
+        }
+      }
+    } else {
+      // Busy measure: pick top musically important notes up to the bar's speed budget
+      const budget = Math.max(opts.minPerBar, Math.round(measureSec * opts.targetNps));
+      const byScore = [...scored].sort((a, b) => b.score - a.score || a.n.time - b.n.time);
+      const chosen: typeof scored = [];
+      for (const cand of byScore) {
+        if (chosen.length >= budget) break;
+        if (cand.n.time - lastKeptTime < opts.minGapStepwise) continue;
+        const tooClose = chosen.some((c) => {
+          const dt = Math.abs(c.n.time - cand.n.time);
+          const semi = Math.abs(c.n.midi - cand.n.midi);
+          const need = semi >= 1 && semi <= 4 ? opts.minGapStepwise : opts.minGapBase;
+          return dt < need;
+        });
+        if (tooClose) continue;
+        chosen.push(cand);
+      }
+      chosen.sort((a, b) => a.n.time - b.n.time);
+      for (const c of chosen) {
+        keptIds.add(c.n.id);
+        lastKeptTime = c.n.time;
+        lastKeptMidi = c.n.midi;
+      }
+    }
+  }
+}
+
 /**
  * Generates a playable note chart for Easy / Medium / Hard / Expert from ANY song's notes.
  * Enforces realistic human hand spans (no >1-octave impossible 4-hand duet stretches!)
  * while keeping omitted duet/harmony notes as `backingOnly: true` for rich backing audio.
  *
- * When `tier` (1..10) is supplied, Easy and Medium scale to the song's difficulty:
+ * Easy and Medium use measure-aware adaptive thinning:
  *   - Low tiers (1-2): keep the real melody/notes intact (don't gut Frere Jacques!)
- *   - High tiers (8-10): thin out fast runs further so Easy/Medium stay genuinely playable.
+ *   - Calm measures in ANY song stay faithful (slow crawls & iconic intros aren't chopped!)
+ *   - Busy measures thin smoothly onto Beat 1 and strong beats for comfortable finger speed.
  */
 export function buildDifficultyNotes(
   notes: NoteEvent[],
   difficulty: PlayDifficulty,
-  tier = 5
+  tier = 5,
+  beatGrid?: MeasureGridHint | null
 ): NoteEvent[] {
   if (notes.length === 0) return [];
 
@@ -381,8 +522,23 @@ export function buildDifficultyNotes(
   const lhGroups = groupHand('left');
 
   if (difficulty === 'easy') {
-    const easyGap = tier <= 2 ? 0 : tier <= 4 ? 0.24 : tier <= 7 ? 0.38 : 0.5;
-    pickMelodyLine(rhGroups, easyGap);
+    if (tier <= 2) {
+      pickMelodyLine(rhGroups, 0);
+    } else {
+      pickMeasureAdaptive(
+        rhGroups,
+        beatGrid,
+        {
+          calmNps: 3.1,
+          targetNps: 2.3,
+          minGapBase: 0.34,
+          minGapStepwise: 0.28,
+          minPerBar: 2,
+          isLeft: false,
+        },
+        keptIds
+      );
+    }
   } else if (difficulty === 'medium') {
     if (tier <= 2) {
       // Low-tier songs keep their full playable arrangement on Medium
@@ -393,16 +549,32 @@ export function buildDifficultyNotes(
         for (const n of pickReachableChord(grp, false, 12, 3)) keptIds.add(n.id);
       }
     } else {
-      const rhGap = tier <= 4 ? 0.16 : tier <= 7 ? 0.24 : 0.32;
-      const lhGap = tier <= 4 ? 0.5 : tier <= 7 ? 0.72 : 0.9;
-      pickMelodyLine(rhGroups, rhGap);
-      let lastBassTime = -1;
-      for (const grp of lhGroups) {
-        const root = grp[0];
-        if (lastBassTime >= 0 && root.time - lastBassTime < lhGap) continue;
-        keptIds.add(root.id);
-        lastBassTime = root.time;
-      }
+      pickMeasureAdaptive(
+        rhGroups,
+        beatGrid,
+        {
+          calmNps: 4.5,
+          targetNps: 3.6,
+          minGapBase: 0.21,
+          minGapStepwise: 0.16,
+          minPerBar: 3,
+          isLeft: false,
+        },
+        keptIds
+      );
+      pickMeasureAdaptive(
+        lhGroups,
+        beatGrid,
+        {
+          calmNps: 1.6,
+          targetNps: 1.35,
+          minGapBase: 0.45,
+          minGapStepwise: 0.45,
+          minPerBar: 1,
+          isLeft: true,
+        },
+        keptIds
+      );
     }
   } else if (difficulty === 'hard') {
     const processHard = (groups: NoteEvent[][], isRight: boolean) => {
@@ -448,19 +620,20 @@ export function buildDuetNotes(
   notes: NoteEvent[],
   leftDifficulty: PlayDifficulty,
   rightDifficulty: PlayDifficulty,
-  tier = 5
+  tier = 5,
+  beatGrid?: MeasureGridHint | null
 ): NoteEvent[] {
   if (notes.length === 0) return [];
   const sorted = [...notes].sort((a, b) => a.time - b.time || a.midi - b.midi);
 
   // Right hand: reuse the exact solo difficulty chart for right-hand notes
-  const rightChart = buildDifficultyNotes(sorted, rightDifficulty, tier);
+  const rightChart = buildDifficultyNotes(sorted, rightDifficulty, tier, beatGrid);
   const keptIds = new Set<string>();
   for (const n of rightChart) {
     if (n.hand === 'right' && !n.backingOnly) keptIds.add(n.id);
   }
 
-  // Left hand: gentle bass line on Easy, otherwise reuse buildDifficultyNotes for left-hand notes
+  // Left hand: gentle downbeat bass line on Easy, otherwise reuse buildDifficultyNotes for left-hand notes
   if (leftDifficulty === 'easy') {
     const lhNotes = sorted.filter((n) => n.hand === 'left');
     const lhGroups: NoteEvent[][] = [];
@@ -476,16 +649,21 @@ export function buildDuetNotes(
       lhGroups.push(grp);
       i = j;
     }
-    const easyBassGap = tier <= 2 ? 0.5 : tier <= 4 ? 0.78 : tier <= 7 ? 0.98 : 1.15;
-    let lastBassTime = -1;
-    for (const grp of lhGroups) {
-      const root = grp[0];
-      if (lastBassTime >= 0 && root.time - lastBassTime < easyBassGap) continue;
-      keptIds.add(root.id);
-      lastBassTime = root.time;
-    }
+    pickMeasureAdaptive(
+      lhGroups,
+      beatGrid,
+      {
+        calmNps: 1.0,
+        targetNps: 0.85,
+        minGapBase: 0.65,
+        minGapStepwise: 0.65,
+        minPerBar: 1,
+        isLeft: true,
+      },
+      keptIds
+    );
   } else {
-    const leftChart = buildDifficultyNotes(sorted, leftDifficulty, tier);
+    const leftChart = buildDifficultyNotes(sorted, leftDifficulty, tier, beatGrid);
     for (const n of leftChart) {
       if (n.hand === 'left' && !n.backingOnly) keptIds.add(n.id);
     }
